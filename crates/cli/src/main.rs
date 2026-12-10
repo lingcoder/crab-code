@@ -7,7 +7,6 @@ mod completions;
 mod deep_link;
 mod installer;
 mod output;
-mod repl;
 
 use clap::Parser;
 
@@ -102,14 +101,14 @@ fn main() -> anyhow::Result<()> {
         crab_sandbox::set_mode(mode);
     }
 
-    // ACP mode: bypass all interactive / print-mode plumbing and run
-    // as a JSON-RPC stdio child process for the spawning editor. All
-    // other CLI flags are ignored.
+    // ACP mode: run as a JSON-RPC stdio child process for the spawning
+    // editor. Session flags (model, config, MCP, budget, ...) apply as in
+    // print mode; prompt and resume flags do not.
     if cli.acp {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?;
-        return rt.block_on(acp_mode::run());
+        return rt.block_on(acp_mode::run(&cli));
     }
 
     // Handle subcommands that don't need LLM/MCP (fast paths).

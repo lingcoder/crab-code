@@ -14,8 +14,7 @@ use crossterm::terminal::{LeaveAlternateScreen, disable_raw_mode, enable_raw_mod
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use crab_agents::runtime::{AgentRuntime, RuntimeInitConfig, RuntimeInitMeta};
-use crab_api::LlmBackend;
+use crab_agents::runtime::{AgentRuntime, PermissionWiring, RuntimeInitMeta};
 use crab_core::event::Event;
 
 use crate::app::App;
@@ -39,7 +38,6 @@ pub(super) struct PreparedRuntime {
     pub(super) tui_rx: mpsc::UnboundedReceiver<crate::event::TuiEvent>,
     pub(super) init_rx: tokio::sync::oneshot::Receiver<(AgentRuntime, RuntimeInitMeta)>,
     pub(super) watch_rx: mpsc::UnboundedReceiver<crate::watcher::WatchEvent>,
-    pub(super) backend: Arc<LlmBackend>,
     /// Long-lived plain-`Event` channel used by:
     /// - the runtime's permission handler (out-of-band `PermissionRequest`)
     /// - the REPL itself for synthesized error events
@@ -62,7 +60,7 @@ pub(super) struct PreparedRuntime {
 
 /// Set up the terminal, build the initial [`App`], spawn background
 /// initialization, and return everything needed to enter the event loop.
-pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
+pub(super) fn prepare(config: &TuiConfig) -> anyhow::Result<PreparedRuntime> {
     // ── Phase 1: Terminal setup (instant) ────────────────────────────────
 
     enable_raw_mode()?;
@@ -94,20 +92,21 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
 
     // ── Phase 2: Create App in Initializing state ────────────────────────
 
-    let model_name = config.session_config.model.as_str().to_string();
+    let assembly = &config.assembly;
+    let model_name = assembly.session_config.model.as_str().to_string();
     let mut app = App::new(&model_name);
     app.state = crate::app::AppState::Initializing;
     if let Ok(cwd) = std::env::current_dir() {
         app.set_working_dir(cwd.display().to_string());
         app.set_completion_cwd(cwd);
     }
-    if let Some(memory_dir) = config.session_config.memory_dir.clone() {
+    if let Some(memory_dir) = assembly.session_config.memory_dir.clone() {
         app.set_memory_dir(memory_dir);
     }
     if let Some(prefill) = config.prefill.as_deref() {
         app.seed_input(prefill);
     }
-    app.open_resume_picker = config.open_resume_picker;
+    app.open_resume_picker = assembly.open_resume_picker;
 
     // Load persistent permission grants from ~/.crab/permissions.json so
     // "always allow" decisions survive across sessions.
@@ -115,7 +114,7 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
 
     // Set the global reduced-motion preference so all animation sites can
     // check it without threading a flag through the component tree.
-    crate::motion::set(config.prefers_reduced_motion);
+    crate::motion::set(assembly.settings.prefers_reduced_motion.unwrap_or(false));
 
     // Slash command tab completion is set up in run_loop() once the
     // CommandRegistry is constructed, so it stays in sync automatically.
@@ -155,24 +154,17 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
 
     // ── Phase 4a: API preconnect (fire-and-forget TCP+TLS warmup) ──────
 
-    let preconnect_backend = Arc::clone(&config.backend);
+    let preconnect_backend = Arc::clone(&assembly.backend);
     tokio::spawn(async move {
         let _ = preconnect_backend.health_check().await;
     });
 
     // ── Phase 4b: Spawn background initialization ────────────────────────
 
-    let init_config = RuntimeInitConfig {
-        session_config: config.session_config.clone(),
-        mcp_servers: config.mcp_servers.clone(),
-        skill_dirs: config.skill_dirs.clone(),
-        perm_event_tx: event_tx.clone(),
-        perm_resp_rx,
-        backend: Some(Arc::clone(&config.backend)),
-        hooks: config.hooks.clone(),
-        disable_hooks: config.disable_hooks,
-        cache_enabled: config.cache_enabled,
-    };
+    let init_config = assembly.runtime_config(PermissionWiring::Channel {
+        event_tx: event_tx.clone(),
+        response_rx: perm_resp_rx,
+    });
     let (init_tx, init_rx) = tokio::sync::oneshot::channel::<(AgentRuntime, RuntimeInitMeta)>();
     tokio::spawn(async move {
         let result = AgentRuntime::init(init_config).await;
@@ -190,7 +182,7 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
 
     let (watch_tx, watch_rx) = mpsc::unbounded_channel();
     let file_watcher =
-        crate::watcher::FileWatcher::new(&settings_watch_paths, &config.skill_dirs, watch_tx);
+        crate::watcher::FileWatcher::new(&settings_watch_paths, &assembly.skill_dirs, watch_tx);
     let watch_rx = crate::watcher::debounced_watch(watch_rx, std::time::Duration::from_millis(500));
 
     // ── Phase 4d: Queue settings validation warnings as toasts ────────────
@@ -199,7 +191,7 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
         app.notifications.warn(warning.clone());
     }
 
-    let session_id = config.session_config.session_id.clone();
+    let session_id = assembly.session_config.session_id.clone();
 
     Ok(PreparedRuntime {
         terminal,
@@ -208,7 +200,6 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
         tui_rx,
         init_rx,
         watch_rx,
-        backend: config.backend,
         event_tx,
         tagged_tx,
         perm_resp_tx,

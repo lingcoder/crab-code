@@ -1,5 +1,8 @@
-//! [`AgentRuntime`] — high-level facade that owns all L2 service state
-//! and exposes a minimal API for the TUI layer.
+//! [`AgentRuntime`] — the session runtime shared by every front end.
+//!
+//! It owns all L2 service state and exposes both a spawned-task query API for
+//! the TUI and an inline [`AgentRuntime::run_turn`] driver for print mode and
+//! ACP, which run one turn at a time.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -8,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crab_api::LlmBackend;
 use crab_core::event::Event;
 use crab_core::model::ModelId;
 use crab_core::tool::ToolContext;
@@ -26,20 +30,28 @@ use crab_tools::registry::ToolRegistry;
 
 use crate::SessionConfig;
 
+/// How the runtime asks the user for tool permission.
+pub enum PermissionWiring {
+    /// Emit `Event::PermissionRequest` on `event_tx` and wait for the matching
+    /// `(request_id, allowed, feedback)` on `response_rx` (the TUI).
+    Channel {
+        event_tx: mpsc::Sender<Event>,
+        response_rx: mpsc::UnboundedReceiver<(String, bool, Option<String>)>,
+    },
+    /// Ask through a front-end supplied handler (print mode's terminal prompt).
+    Handler(Arc<dyn PermissionHandler>),
+    /// Nobody can be asked; approve unattended. Used by ACP, where the editor
+    /// is the trust boundary and no permission relay exists yet.
+    Unattended,
+}
+
 /// Input configuration for [`AgentRuntime::init`].
 pub struct RuntimeInitConfig {
     pub session_config: SessionConfig,
+    pub backend: Arc<LlmBackend>,
     pub mcp_servers: Option<serde_json::Value>,
     pub skill_dirs: Vec<PathBuf>,
-    pub perm_event_tx: mpsc::Sender<Event>,
-    /// Permission response channel — `(request_id, allowed, feedback)`.
-    /// `feedback` carries an optional free-text note from the user (typically
-    /// only on a deny) that the executor surfaces to the model.
-    pub perm_resp_rx: mpsc::UnboundedReceiver<(String, bool, Option<String>)>,
-    /// Optional LLM backend used to drive `/compact` and any other
-    /// summary-style sidequeries that need a real model. When `None`,
-    /// the runtime falls back to the deterministic heuristic summariser.
-    pub backend: Option<Arc<crab_api::LlmBackend>>,
+    pub permission: PermissionWiring,
     /// Raw `hooks` JSON from user settings (the `hooks` field of
     /// `crab_config::Config`). When present and not disabled, the runtime
     /// builds a [`crab_hooks::HookExecutor`] from it and wires it into the
@@ -82,11 +94,13 @@ pub struct QueryTaskResult {
 /// `type_complexity` lint is satisfied where this surfaces.
 pub type NotificationHookSink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
-/// High-level runtime that owns all L2 service state.
+/// The session runtime that owns all L2 service state.
 ///
 /// The TUI holds an `Option<AgentRuntime>` (populated after background init)
-/// and drives all agent interaction through this facade.
+/// and drives queries through [`spawn_query`](Self::spawn_query); print mode
+/// and ACP drive one turn at a time through [`run_turn`](Self::run_turn).
 pub struct AgentRuntime {
+    backend: Arc<LlmBackend>,
     conversation: Conversation,
     /// Authoritative conversation metadata that stays valid even while
     /// [`take_conversation`](AgentRuntime::take_conversation) has moved the
@@ -101,24 +115,28 @@ pub struct AgentRuntime {
     skill_registry: SkillRegistry,
     session_history: Option<Arc<SessionHistory>>,
     _mcp_manager: Option<Arc<tokio::sync::Mutex<McpManager>>>,
+    /// Cost carried over from a resumed session. Reported and persisted as
+    /// part of the session total, but not counted against `max_budget_usd`.
+    prior_cost: CostAccumulator,
+    /// Spend since this runtime started. `run_turn` drives the query loop
+    /// against it, so `max_budget_usd` caps the whole session's spend.
     cost: CostAccumulator,
     memory_dir: Option<PathBuf>,
     team_runner: crate::teams::TeamRunner,
-    /// LLM-backed compaction client. `None` when no backend was wired in
-    /// at init time — `compact_now` then falls back to the heuristic
-    /// summariser.
-    compaction_client: Option<Arc<dyn CompactionClient>>,
+    /// LLM-backed compaction client for `/compact`; falls back to the
+    /// heuristic summariser when the LLM path fails.
+    compaction_client: Arc<dyn CompactionClient>,
     /// Compaction policy passed to [`compact_with_config`] for `/compact`.
     compaction_config: CompactionConfig,
-    /// Session-scoped file-edit snapshot store backing `/rewind`. Populated
-    /// when a sessions directory is configured (so the parent has a stable
-    /// place to root file-history snapshots).
-    file_history: Option<Arc<std::sync::Mutex<FileHistory>>>,
+    /// Session-scoped file-edit snapshot store backing `/rewind`.
+    file_history: Arc<std::sync::Mutex<FileHistory>>,
     /// Resolved shell choice for the TUI's `!` prefix
     /// (`crab_config::DefaultShell`). Captured at init time from
     /// [`SessionConfig::default_shell`].
     default_shell: crab_config::DefaultShell,
     skill_dirs: Vec<PathBuf>,
+    /// `--bare` / `--disable-slash-commands`: no builtin or on-disk skills.
+    skills_disabled: bool,
     /// Coordinator Mode activation, `Some` only when `coordinator_mode` was set.
     /// Workers it spawns get a clean (overlay-free) registry/prompt.
     coordinator: Option<crate::coordinator::CoordinatorMode>,
@@ -225,9 +243,21 @@ pub struct TeamMemberSnapshot {
 impl AgentRuntime {
     /// Perform all heavy initialization (MCP, memory, skills, session resume).
     ///
-    /// This is the agent-side equivalent of the old `background_init()` in
-    /// `tui/runner.rs`. Call from a spawned task so the TUI stays responsive.
+    /// The TUI calls this from a spawned task so the UI stays responsive;
+    /// print mode and ACP await it before their first turn.
+    #[allow(clippy::too_many_lines)]
     pub async fn init(config: RuntimeInitConfig) -> (Self, RuntimeInitMeta) {
+        let RuntimeInitConfig {
+            session_config,
+            backend,
+            mcp_servers,
+            skill_dirs,
+            permission,
+            hooks,
+            disable_hooks,
+            cache_enabled,
+        } = config;
+
         // Build the real cron store (reloads durable jobs from disk and
         // re-registers them with the scheduler) and thread it into the registry
         // so the cron tools and the runtime's fired-prompt drain share one
@@ -242,16 +272,26 @@ impl AgentRuntime {
             Some(Arc::clone(&task_list)),
             Some(Arc::clone(&cron_store)),
         );
+        let structured_output = session_config.json_schema.as_deref().and_then(|schema| {
+            crab_tools::builtin::structured_output::StructuredOutputTool::from_arg(schema)
+                .inspect_err(
+                    |e| tracing::warn!(error = %e, "failed to create StructuredOutput tool"),
+                )
+                .ok()
+        });
+        let has_structured_output = structured_output.is_some();
+        if let Some(tool) = structured_output {
+            registry.register(Arc::new(tool));
+        }
 
         // Coordinator Mode (Layer 2b): strip the leader's registry to the
         // coordinator allow-list and overlay its prompt. `None` for plain
         // sessions. Applied in two halves because the registry and system
         // prompt are finalized at different points below.
-        let coordinator =
-            crate::coordinator::CoordinatorMode::from_flag(config.session_config.coordinator_mode);
+        let coordinator = crate::coordinator::CoordinatorMode::from_config(&session_config);
 
         let mut mcp_failures = Vec::new();
-        let mcp_manager = if let Some(ref mcp_value) = config.mcp_servers {
+        let mcp_manager = if let Some(ref mcp_value) = mcp_servers {
             let mut mgr = McpManager::new();
             let failed = mgr.start_all(mcp_value).await.unwrap_or_else(|e| {
                 tracing::warn!("failed to parse MCP config: {e}");
@@ -287,49 +327,53 @@ impl AgentRuntime {
 
         let registry = Arc::new(registry);
         let tool_schemas = registry.tool_schemas();
-        let hook_executor = build_hook_executor(config.hooks.as_ref(), config.disable_hooks);
+        let hook_executor = build_hook_executor(hooks.as_ref(), disable_hooks);
         let mut executor = ToolExecutor::new(Arc::clone(&registry));
-
-        executor.set_permission_handler(Arc::new(ChannelPermissionHandler::new(
-            config.perm_event_tx,
-            config.perm_resp_rx,
-        )));
+        match permission {
+            PermissionWiring::Channel {
+                event_tx,
+                response_rx,
+            } => executor.set_permission_handler(Arc::new(ChannelPermissionHandler::new(
+                event_tx,
+                response_rx,
+            ))),
+            PermissionWiring::Handler(handler) => executor.set_permission_handler(handler),
+            PermissionWiring::Unattended => executor.set_allow_unattended(true),
+        }
         if let Some(hooks) = &hook_executor {
             executor.set_permission_hooks(Arc::clone(hooks));
         }
         let executor = Arc::new(executor);
 
-        let memory_store = config
-            .session_config
+        let memory_store = session_config
             .memory_dir
             .as_ref()
             .map(|d| MemoryStore::new(d.clone()));
-        let session_history = config
-            .session_config
+        let session_history = session_config
             .sessions_dir
             .as_ref()
             .map(|d| Arc::new(SessionHistory::new(d.clone())));
 
-        let mut system_prompt = config.session_config.system_prompt.clone();
-
+        let mut system_prompt = session_config.system_prompt.clone();
+        if has_structured_output {
+            system_prompt
+                .push_str(crab_tools::builtin::structured_output::STRUCTURED_OUTPUT_PROMPT);
+        }
         if let Some(ref store) = memory_store
             && let Ok(memories) = store.scan()
             && !memories.is_empty()
         {
-            system_prompt.push_str("\n\n# Loaded Memories\n\n");
-            for mem in &memories {
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    system_prompt,
-                    "## {} (type: {})",
-                    mem.metadata.name, mem.metadata.memory_type
-                );
-                if !mem.metadata.description.is_empty() {
-                    let _ = writeln!(system_prompt, "> {}", mem.metadata.description);
-                    system_prompt.push('\n');
+            system_prompt.push_str(&format_memory_section(&memories));
+        }
+        if let Some(pr_ref) = session_config.from_pr.as_deref()
+            && !pr_ref.is_empty()
+        {
+            match crate::prompt::pr_context::load_pr_context(pr_ref) {
+                Ok(ctx) => {
+                    system_prompt.push_str(&ctx.format_for_prompt());
+                    tracing::info!(pr = pr_ref, "loaded PR context");
                 }
-                let _ = writeln!(system_prompt, "{}", mem.body);
-                system_prompt.push('\n');
+                Err(e) => tracing::warn!(pr = pr_ref, error = %e, "failed to load PR context"),
             }
         }
 
@@ -340,15 +384,14 @@ impl AgentRuntime {
             coord.apply_prompt(&mut system_prompt);
         }
 
-        let session_id = config.session_config.session_id.clone();
+        let session_id = session_config.session_id.clone();
         let mut conversation = Conversation::new(
             session_id.clone(),
             system_prompt,
-            config.session_config.context_window,
+            session_config.context_window,
         );
 
-        let resumed_grants = config
-            .session_config
+        let resumed_grants = session_config
             .resume_session_id
             .as_ref()
             .zip(session_history.as_ref())
@@ -361,10 +404,9 @@ impl AgentRuntime {
             })
             .unwrap_or_default();
 
-        // Seed the cost accumulator from the resumed session so the cost/token
-        // display continues from where it left off instead of restarting at 0.
-        let resumed_cost = config
-            .session_config
+        // Seed the cost display from the resumed session so it continues from
+        // where it left off instead of restarting at 0.
+        let prior_cost = session_config
             .resume_session_id
             .as_ref()
             .zip(session_history.as_ref())
@@ -378,16 +420,14 @@ impl AgentRuntime {
         // sits alongside `<base>/sessions/`. Without a configured sessions
         // dir we fall back to the OS temp dir so the wiring still works in
         // tests and one-off invocations.
-        let file_history_base = config
-            .session_config
+        let file_history_base = session_config
             .sessions_dir
             .as_ref()
             .and_then(|p| p.parent().map(|parent| parent.join("file-history")))
             .unwrap_or_else(|| std::env::temp_dir().join("crab-file-history"));
         // On resume, root file-history at the resumed session's id so prior
         // /rewind snapshots are found (the new session id would be empty).
-        let file_history_id = config
-            .session_config
+        let file_history_id = session_config
             .resume_session_id
             .as_deref()
             .unwrap_or(&session_id);
@@ -411,14 +451,13 @@ impl AgentRuntime {
         // can enforce read-before-edit and detect out-of-band changes.
         let (record_read, read_state) = crab_tools::read_state::new_read_state_tracker();
 
-        let team_mode = config.session_config.team_mode;
         let job_registry = Arc::new(std::sync::Mutex::new(crab_core::job::JobRegistry::new()));
         let tool_ctx = ToolContext {
-            working_dir: config.session_config.working_dir,
-            permission_mode: config.session_config.permission_policy.mode,
+            working_dir: session_config.working_dir.clone(),
+            permission_mode: session_config.permission_policy.mode,
             session_id: session_id.clone(),
             cancellation_token: CancellationToken::new(),
-            permission_policy: config.session_config.permission_policy,
+            permission_policy: session_config.permission_policy.clone(),
             ext: crab_core::tool::ToolContextExt {
                 track_edit: Some(track_edit),
                 record_read: Some(record_read),
@@ -433,7 +472,7 @@ impl AgentRuntime {
         // assembled by this point.
         if let Some(hooks) = &hook_executor {
             let hooks = Arc::clone(hooks);
-            let session_id = config.session_config.session_id.clone();
+            let session_id = session_id.clone();
             tokio::spawn(async move {
                 let ctx = crab_hooks::HookContext {
                     session_id: Some(session_id),
@@ -449,14 +488,11 @@ impl AgentRuntime {
         }
 
         let compaction_config = CompactionConfig::default();
-        let compaction_client: Option<Arc<dyn CompactionClient>> =
-            config.backend.as_ref().map(|backend| {
-                let client = crate::llm_compaction_client::LlmCompactionClient::new(
-                    Arc::clone(backend),
-                    config.session_config.model.clone(),
-                );
-                Arc::new(client) as Arc<dyn CompactionClient>
-            });
+        let compaction_client: Arc<dyn CompactionClient> =
+            Arc::new(crate::llm_compaction_client::LlmCompactionClient::new(
+                Arc::clone(&backend),
+                session_config.model.clone(),
+            ));
 
         // Append each in-flight message to the session's `.jsonl` crash log so
         // a crash mid-turn does not lose the turn. The log is folded into the
@@ -466,32 +502,30 @@ impl AgentRuntime {
         });
 
         let loop_config = QueryConfig {
-            model: config.session_config.model.clone(),
-            max_tokens: config.session_config.max_tokens,
-            temperature: config.session_config.temperature,
+            model: session_config.model.clone(),
+            max_tokens: session_config.max_tokens,
+            temperature: session_config.temperature,
             tool_schemas,
-            cache_enabled: config.cache_enabled,
+            cache_enabled,
             budget_tokens: None,
             retry_policy: Some(crab_api::rate_limit::RetryPolicy::default()),
             hook_executor: hook_executor.clone(),
             session_id: Some(session_id),
-            effort: None,
-            fallback_model: config.session_config.fallback_model.map(ModelId::from),
-            max_budget_usd: None,
+            effort: session_config
+                .effort
+                .as_deref()
+                .and_then(|e| e.parse::<crab_config::effort::EffortLevel>().ok()),
+            fallback_model: session_config.fallback_model.as_deref().map(ModelId::from),
+            max_budget_usd: session_config.max_budget_usd,
             plan_model: None,
             source: crab_core::query::QuerySource::Repl,
-            compaction_client: compaction_client.clone(),
+            compaction_client: Some(Arc::clone(&compaction_client)),
             compaction_config: compaction_config.clone(),
             session_persister,
         };
 
-        let mut skill_registry = SkillRegistry::new();
-        skill_registry.register_all(crab_skills::builtin::builtin_skills());
-        if let Ok(disk) = SkillRegistry::discover(&config.skill_dirs) {
-            for skill in disk.list() {
-                skill_registry.register(skill.clone());
-            }
-        }
+        let skills_disabled = session_config.bare_mode || session_config.disable_skills;
+        let mut skill_registry = discover_skills(&skill_dirs, skills_disabled);
         if let Some(ref mgr_handle) = mcp_manager {
             let mgr = mgr_handle.lock().await;
             let count =
@@ -507,14 +541,12 @@ impl AgentRuntime {
             .and_then(|h| h.list_sessions_with_metadata().ok())
             .unwrap_or_default();
 
-        let memory_dir = config.session_config.memory_dir.clone();
         let default_shell =
-            crab_config::DefaultShell::from_str_or_default(&config.session_config.default_shell);
-
-        let skill_dirs = config.skill_dirs.clone();
+            crab_config::DefaultShell::from_str_or_default(&session_config.default_shell);
 
         let snapshot = ConversationSnapshot::from_conversation(&conversation);
         let runtime = Self {
+            backend,
             conversation,
             snapshot,
             executor,
@@ -523,20 +555,22 @@ impl AgentRuntime {
             skill_registry,
             session_history,
             _mcp_manager: mcp_manager,
-            cost: resumed_cost,
-            memory_dir,
+            prior_cost,
+            cost: CostAccumulator::default(),
+            memory_dir: session_config.memory_dir,
             team_runner: {
                 let mut runner = crate::teams::TeamRunner::new();
                 runner.set_job_registry(Arc::clone(&job_registry));
                 runner.set_hook_executor(hook_executor);
-                runner.set_mode(team_mode);
+                runner.set_mode(session_config.team_mode);
                 runner
             },
             compaction_client,
             compaction_config,
-            file_history: Some(file_history),
+            file_history,
             default_shell,
             skill_dirs,
+            skills_disabled,
             coordinator,
             worker_base_prompt,
             job_registry,
@@ -634,54 +668,17 @@ impl AgentRuntime {
     /// returned conversation after awaiting the result.
     pub fn spawn_query(
         &mut self,
-        backend: &Arc<crab_api::LlmBackend>,
         event_tx: mpsc::Sender<Event>,
         cancel: CancellationToken,
     ) -> tokio::sync::oneshot::Receiver<QueryTaskResult> {
-        // Teammates need a real agent loop, but the runtime only sees the LLM
-        // backend here (it is passed per query), so install the teammate
-        // runner lazily before the first spawn can happen. Coordinator Mode
-        // workers get the clean (overlay-free) registry and prompt.
-        {
-            let runner_backend = Arc::clone(backend);
-            let runner_registry = match self.coordinator {
-                Some(coord) => Arc::new(coord.build_worker_registry(Arc::clone(&self.task_list))),
-                None => self.executor.registry_arc(),
-            };
-            let runner_ctx = self.tool_ctx.clone();
-            let runner_config = self.loop_config.clone();
-            let runner_tx = event_tx.clone();
-            // Teammates ask for permission through the session's own handler,
-            // so the card appears in the main session and one answer covers
-            // the whole team.
-            let permission = self.executor.permission_handler();
-            self.team_runner.ensure_runner(permission, move |handles| {
-                crate::teams::spawn::teammate_runner(
-                    runner_backend,
-                    runner_registry,
-                    runner_ctx,
-                    runner_config,
-                    runner_tx,
-                    handles,
-                )
-            });
-        }
+        self.ensure_team_runner(&event_tx);
+        self.persist_pending_user_message();
 
         let mut task_conversation = self.take_conversation();
-        let task_backend = Arc::clone(backend);
+        let task_backend = Arc::clone(&self.backend);
         let task_executor = Arc::clone(&self.executor);
         let task_ctx = self.tool_ctx.clone();
         let task_config = self.loop_config.clone();
-
-        // Persist the user turn to the crash log before running: the engine
-        // loop persists assistant + tool-result messages, but never the user
-        // message that started the turn.
-        if let Some(persister) = task_config.session_persister.as_ref()
-            && let Some(last) = task_conversation.messages().last()
-            && last.role == crab_core::message::Role::User
-        {
-            persister.persist_message(last);
-        }
 
         let (return_tx, return_rx) = tokio::sync::oneshot::channel();
 
@@ -711,6 +708,139 @@ impl AgentRuntime {
         });
 
         return_rx
+    }
+
+    /// Run one complete user turn inline: fire `UserPromptSubmit`, append the
+    /// (mention-expanded) prompt, drive the query loop, handle team markers,
+    /// and persist the session.
+    ///
+    /// The loop runs against the runtime's own cost accumulator, so
+    /// `max_budget_usd` is enforced across every turn of the session. Events
+    /// stream through `event_tx`; once the session is saved a
+    /// [`Event::SessionSaved`] (or [`Event::Error`]) is emitted on it.
+    pub async fn run_turn(
+        &mut self,
+        input: &str,
+        event_tx: mpsc::Sender<Event>,
+        cancel: CancellationToken,
+    ) -> crab_core::Result<()> {
+        let additional_context = self.fire_user_prompt_submit_hook(input).await?;
+        let user_msg = self.expand_input(input);
+        self.conversation.push(user_msg);
+        if let Some(context) = additional_context {
+            self.conversation.push_user(context);
+        }
+        let starting_len = self.conversation.len();
+
+        self.tool_ctx.cancellation_token = cancel.clone();
+        self.ensure_team_runner(&event_tx);
+        self.persist_pending_user_message();
+
+        let result = crab_engine::query_loop(
+            &mut self.conversation,
+            &self.backend,
+            &self.executor,
+            &self.tool_ctx,
+            &self.loop_config,
+            &mut self.cost,
+            event_tx.clone(),
+            cancel,
+        )
+        .await;
+
+        self.process_team_markers(starting_len).await;
+        self.snapshot = ConversationSnapshot::from_conversation(&self.conversation);
+
+        let session_id = self.conversation.id.clone();
+        let saved = match self.persist_session(&session_id, None) {
+            Ok(true) => Some(Event::SessionSaved { session_id }),
+            Ok(false) => None,
+            Err(e) => Some(Event::Error {
+                message: format!("Failed to save session: {e}"),
+            }),
+        };
+        if let Some(event) = saved {
+            let _ = event_tx.send(event).await;
+        }
+
+        result
+    }
+
+    /// Fire `UserPromptSubmit` hooks before the user message enters the
+    /// conversation.
+    ///
+    /// Returns `Ok(Some(msg))` when an accepting hook supplied a message
+    /// that should be appended as additional context; `Err` when a hook's
+    /// `Deny` action blocks the turn. Hook execution failures are logged and
+    /// treated as Allow so a misconfigured script cannot lock the user out.
+    async fn fire_user_prompt_submit_hook(&self, input: &str) -> crab_core::Result<Option<String>> {
+        let Some(hooks) = self.loop_config.hook_executor.as_deref() else {
+            return Ok(None);
+        };
+        let hook_ctx = crab_hooks::HookContext {
+            tool_name: String::new(),
+            tool_input: input.to_string(),
+            working_dir: Some(self.tool_ctx.working_dir.clone()),
+            tool_output: None,
+            tool_exit_code: None,
+            session_id: self.loop_config.session_id.clone(),
+            transcript_path: None,
+        };
+        match hooks
+            .run(crab_core::hook::HookTrigger::UserPromptSubmit, &hook_ctx)
+            .await
+        {
+            Ok(hr) if hr.action == crab_hooks::HookAction::Deny => {
+                Err(crab_core::Error::Other(hr.message.unwrap_or_else(|| {
+                    "user prompt denied by UserPromptSubmit hook".to_string()
+                })))
+            }
+            Ok(hr) => Ok(hr.message),
+            Err(e) => {
+                tracing::warn!(error = %e, "UserPromptSubmit hook execution failed");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Install the teammate runner before the first query can spawn one.
+    ///
+    /// Teammates stream through the first query's event sender. Coordinator
+    /// Mode workers get the clean (overlay-free) registry, and every teammate
+    /// asks for permission through the session's own handler so one answer
+    /// covers the whole team.
+    fn ensure_team_runner(&mut self, event_tx: &mpsc::Sender<Event>) {
+        let runner_backend = Arc::clone(&self.backend);
+        let runner_registry = match self.coordinator {
+            Some(coord) => Arc::new(coord.build_worker_registry(Arc::clone(&self.task_list))),
+            None => self.executor.registry_arc(),
+        };
+        let runner_ctx = self.tool_ctx.clone();
+        let runner_config = self.loop_config.clone();
+        let runner_tx = event_tx.clone();
+        let permission = self.executor.permission_handler();
+        self.team_runner.ensure_runner(permission, move |handles| {
+            crate::teams::spawn::teammate_runner(
+                runner_backend,
+                runner_registry,
+                runner_ctx,
+                runner_config,
+                runner_tx,
+                handles,
+            )
+        });
+    }
+
+    /// Persist the user turn to the crash log before running: the engine
+    /// loop persists assistant + tool-result messages, but never the user
+    /// message that started the turn.
+    fn persist_pending_user_message(&self) {
+        if let Some(persister) = self.loop_config.session_persister.as_ref()
+            && let Some(last) = self.conversation.messages().last()
+            && last.role == crab_core::message::Role::User
+        {
+            persister.persist_message(last);
+        }
     }
 
     // ── Team coordinator ────────────────────────────────────────────────
@@ -796,23 +926,25 @@ impl AgentRuntime {
         let before_tokens = self.conversation.estimated_tokens();
         let before_count = self.conversation.len();
 
-        // Prefer the LLM-driven path when a backend is available.
-        if let Some(client) = self.compaction_client.as_deref() {
-            match compact_with_config(&mut self.conversation, &self.compaction_config, client).await
-            {
-                Ok(report) => {
-                    self.snapshot = ConversationSnapshot::from_conversation(&self.conversation);
-                    let strategy = format!("llm-{:?}", report.strategy_used).to_lowercase();
-                    return CompactNowResult {
-                        before_tokens: report.tokens_before,
-                        after_tokens: report.tokens_after,
-                        removed_messages: report.messages_removed(),
-                        strategy,
-                    };
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "LLM compaction failed; falling back to heuristic");
-                }
+        match compact_with_config(
+            &mut self.conversation,
+            &self.compaction_config,
+            self.compaction_client.as_ref(),
+        )
+        .await
+        {
+            Ok(report) => {
+                self.snapshot = ConversationSnapshot::from_conversation(&self.conversation);
+                let strategy = format!("llm-{:?}", report.strategy_used).to_lowercase();
+                return CompactNowResult {
+                    before_tokens: report.tokens_before,
+                    after_tokens: report.tokens_after,
+                    removed_messages: report.messages_removed(),
+                    strategy,
+                };
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "LLM compaction failed; falling back to heuristic");
             }
         }
 
@@ -859,21 +991,14 @@ impl AgentRuntime {
 
     /// Re-discover skills from the stored skill directories.
     pub fn reload_skills(&mut self) -> usize {
-        let mut new_registry = SkillRegistry::new();
-        new_registry.register_all(crab_skills::builtin::builtin_skills());
-        match SkillRegistry::discover(&self.skill_dirs) {
-            Ok(disk) => {
-                for skill in disk.list() {
-                    new_registry.register(skill.clone());
-                }
-            }
-            Err(e) => {
-                tracing::warn!("failed to reload skills: {e}");
-            }
-        }
-        let count = new_registry.len();
-        self.skill_registry = new_registry;
-        count
+        self.skill_registry = discover_skills(&self.skill_dirs, self.skills_disabled);
+        self.skill_registry.len()
+    }
+
+    /// Expand `/name args` into the matching command skill's prompt.
+    #[must_use]
+    pub fn expand_skill_command(&self, input: &str) -> Option<(&crab_skills::Skill, String)> {
+        expand_skill_command(input, &self.skill_registry)
     }
 
     // ── Settings ────────────────────────────────────────────────────────
@@ -907,8 +1032,14 @@ impl AgentRuntime {
 
     // ── Cost tracking ───────────────────────────────────────────────────
 
-    pub fn cost(&self) -> &CostAccumulator {
-        &self.cost
+    /// Session total: cost carried over from a resumed session plus the
+    /// spend since this runtime started.
+    #[must_use]
+    pub fn cost(&self) -> CostAccumulator {
+        let mut total = CostAccumulator::default();
+        total.merge(&self.prior_cost);
+        total.merge(&self.cost);
+        total
     }
 
     pub fn merge_cost(&mut self, other: &CostAccumulator) {
@@ -1041,9 +1172,16 @@ impl AgentRuntime {
     /// the runtime's authoritative set), otherwise the runtime's in-memory
     /// grant set is used so auto-save never wipes the user's "always allow" set
     /// and never re-reads disk (which a concurrent process could be rewriting).
-    fn persist_session(&self, session_id: &str, grants: Option<&[String]>) {
+    ///
+    /// Returns `Ok(false)` when persistence is off and `Err` when the snapshot
+    /// could not be written (already logged).
+    fn persist_session(
+        &self,
+        session_id: &str,
+        grants: Option<&[String]>,
+    ) -> crab_core::Result<bool> {
         let Some(history) = self.session_history.as_ref() else {
-            return;
+            return Ok(false);
         };
         let working_dir = self.tool_ctx.working_dir.to_str();
         let name = history.load_name(session_id);
@@ -1068,7 +1206,7 @@ impl AgentRuntime {
             &grants,
         ) {
             tracing::warn!(error = %e, "session save failed");
-            return;
+            return Err(e);
         }
         // The snapshot now contains everything; reset the crash log so it only
         // holds messages from the next (in-flight) turn.
@@ -1076,13 +1214,14 @@ impl AgentRuntime {
             tracing::warn!(error = %e, "session crash-log truncate failed");
         }
         // Persist accumulated cost so resume restores the running total.
-        if let Err(e) = history.save_cost(session_id, &self.cost.summary()) {
+        if let Err(e) = history.save_cost(session_id, &self.cost().summary()) {
             tracing::warn!(error = %e, "session cost save failed");
         }
+        Ok(true)
     }
 
     pub fn save_session(&self, session_id: &str) {
-        self.persist_session(session_id, None);
+        let _ = self.persist_session(session_id, None);
     }
 
     /// Save the current conversation along with session-level grants.
@@ -1090,7 +1229,7 @@ impl AgentRuntime {
     /// Used by the TUI runner so the user's "always allow" decisions
     /// survive `/exit` and resume.
     pub fn save_session_with_grants(&self, session_id: &str, grants: &[String]) {
-        self.persist_session(session_id, Some(grants));
+        let _ = self.persist_session(session_id, Some(grants));
     }
 
     pub fn session_history(&self) -> Option<&SessionHistory> {
@@ -1125,7 +1264,7 @@ impl AgentRuntime {
         let Some(ref history) = self.session_history else {
             return false;
         };
-        self.persist_session(session_id, None);
+        let _ = self.persist_session(session_id, None);
         match history.load(target_id) {
             Ok(Some(messages)) => {
                 self.conversation = Conversation::new(
@@ -1161,7 +1300,7 @@ impl AgentRuntime {
         target_id: &str,
     ) -> Option<Vec<String>> {
         let history = self.session_history.as_ref()?;
-        self.persist_session(session_id, Some(outgoing_grants));
+        let _ = self.persist_session(session_id, Some(outgoing_grants));
         match history.load_with_grants(target_id) {
             Ok(Some((messages, grants))) => {
                 self.conversation = Conversation::new(
@@ -1191,11 +1330,8 @@ impl AgentRuntime {
     /// rewound to its latest version. Returns the list of paths that were
     /// successfully restored (as display strings).
     pub fn rewind(&self, path: Option<&str>) -> crab_core::Result<Vec<String>> {
-        let fh = self
+        let history = self
             .file_history
-            .as_ref()
-            .ok_or_else(|| crab_core::Error::Other("file history not available".into()))?;
-        let history = fh
             .lock()
             .map_err(|e| crab_core::Error::Other(format!("file history mutex poisoned: {e}")))?;
 
@@ -1227,6 +1363,65 @@ impl AgentRuntime {
     pub fn cancellation_token(&self) -> &CancellationToken {
         &self.tool_ctx.cancellation_token
     }
+}
+
+/// Build the skill registry: builtin skills plus skills discovered on disk.
+/// Empty when skills are disabled (`--bare` / `--disable-slash-commands`).
+fn discover_skills(skill_dirs: &[PathBuf], disabled: bool) -> SkillRegistry {
+    let mut registry = SkillRegistry::new();
+    if disabled {
+        return registry;
+    }
+    registry.register_all(crab_skills::builtin::builtin_skills());
+    match SkillRegistry::discover(skill_dirs) {
+        Ok(disk) => {
+            for skill in disk.list() {
+                registry.register(skill.clone());
+            }
+        }
+        Err(e) => tracing::warn!("failed to discover skills: {e}"),
+    }
+    registry
+}
+
+/// Expand `/name args` into the matching command skill's prompt, with any
+/// arguments appended. `None` when the input is not a slash command or no
+/// command skill has that name.
+#[must_use]
+pub fn expand_skill_command<'a>(
+    input: &str,
+    skills: &'a SkillRegistry,
+) -> Option<(&'a crab_skills::Skill, String)> {
+    let without_slash = input.trim().strip_prefix('/')?.trim_start_matches('/');
+    let command = without_slash.split_whitespace().next()?;
+    let skill = skills.find_command(command)?;
+    let args = without_slash.trim_start_matches(command).trim();
+    let mut prompt = skill.content.clone();
+    if !args.is_empty() {
+        prompt.push_str("\n\nUser arguments: ");
+        prompt.push_str(args);
+    }
+    Some((skill, prompt))
+}
+
+/// Format loaded memory files as a system-prompt section.
+fn format_memory_section(memories: &[crab_memory::MemoryFile]) -> String {
+    use std::fmt::Write as _;
+    let mut section = String::from("\n\n# Loaded Memories\n\n");
+    for mem in memories {
+        let _ = writeln!(
+            section,
+            "## {} (type: {})",
+            mem.metadata.name, mem.metadata.memory_type
+        );
+        if !mem.metadata.description.is_empty() {
+            let _ = writeln!(section, "> {}", mem.metadata.description);
+            section.push('\n');
+        }
+        let _ = writeln!(section, "{}", mem.body);
+        section.push('\n');
+    }
+    section
 }
 
 /// Build a [`crab_hooks::HookExecutor`] from the raw settings `hooks` JSON.
@@ -1412,20 +1607,37 @@ mod tests {
         }
     }
 
+    fn test_backend() -> Arc<LlmBackend> {
+        Arc::new(LlmBackend::OpenAi(crab_api::openai::OpenAiClient::new(
+            "http://localhost:0/v1",
+            None,
+        )))
+    }
+
     fn init_config(hooks: Option<serde_json::Value>, disable_hooks: bool) -> RuntimeInitConfig {
-        let (perm_event_tx, _perm_event_rx) = mpsc::channel(8);
-        let (_perm_resp_tx, perm_resp_rx) = mpsc::unbounded_channel();
+        let (event_tx, _event_rx) = mpsc::channel(8);
+        let (_response_tx, response_rx) = mpsc::unbounded_channel();
         RuntimeInitConfig {
             session_config: test_session_config(),
+            backend: test_backend(),
             mcp_servers: None,
             skill_dirs: Vec::new(),
-            perm_event_tx,
-            perm_resp_rx,
-            backend: None,
+            permission: PermissionWiring::Channel {
+                event_tx,
+                response_rx,
+            },
             hooks,
             disable_hooks,
             cache_enabled: true,
         }
+    }
+
+    async fn runtime_with(session_config: SessionConfig) -> AgentRuntime {
+        let config = RuntimeInitConfig {
+            session_config,
+            ..init_config(None, false)
+        };
+        AgentRuntime::init(config).await.0
     }
 
     #[test]
@@ -1491,6 +1703,281 @@ mod tests {
 
         runtime.restore_conversation(conv);
         assert_eq!(runtime.context_window(), 200_000);
+    }
+
+    #[tokio::test]
+    async fn memories_are_injected_into_the_system_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory_dir = dir.path().join("memory");
+        MemoryStore::new(memory_dir.clone())
+            .save(
+                "user_role.md",
+                "---\nname: User role\ndescription: Senior dev\ntype: user\n---\n\nSenior Rust dev.",
+            )
+            .unwrap();
+        let mut config = test_session_config();
+        config.memory_dir = Some(memory_dir);
+        let runtime = runtime_with(config).await;
+        let prompt = &runtime.conversation().system_prompt;
+        assert!(prompt.contains("# Loaded Memories"));
+        assert!(prompt.contains("## User role (type: user)"));
+        assert!(prompt.contains("> Senior dev"));
+        assert!(prompt.contains("Senior Rust dev."));
+    }
+
+    #[tokio::test]
+    async fn no_memory_dir_leaves_prompt_without_memories() {
+        let runtime = runtime_with(test_session_config()).await;
+        assert!(runtime.conversation().is_empty());
+        assert!(
+            !runtime
+                .conversation()
+                .system_prompt
+                .contains("Loaded Memories")
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_restores_saved_messages() {
+        use crab_core::message::Message;
+        let dir = tempfile::tempdir().unwrap();
+        let sessions_dir = dir.path().join("sessions");
+        SessionHistory::new(sessions_dir.clone())
+            .save(
+                "prev_sess",
+                &[Message::user("Hello"), Message::assistant("Hi!")],
+            )
+            .unwrap();
+        let mut config = test_session_config();
+        config.sessions_dir = Some(sessions_dir);
+        config.resume_session_id = Some("prev_sess".into());
+        let runtime = runtime_with(config).await;
+        let messages = runtime.conversation().messages();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text(), "Hello");
+        assert_eq!(messages[1].text(), "Hi!");
+    }
+
+    #[tokio::test]
+    async fn resume_of_unknown_session_starts_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_session_config();
+        config.sessions_dir = Some(dir.path().join("sessions"));
+        config.resume_session_id = Some("nonexistent".into());
+        let runtime = runtime_with(config).await;
+        assert!(runtime.conversation().is_empty());
+    }
+
+    #[tokio::test]
+    async fn coordinator_overlay_reaches_leader_but_not_workers() {
+        let mut config = test_session_config();
+        config.system_prompt = "Base instructions.".into();
+        config.coordinator_mode = true;
+        let runtime = runtime_with(config).await;
+        let prompt = &runtime.conversation().system_prompt;
+        assert!(prompt.contains("Base instructions."));
+        assert!(prompt.contains("Coordinator Mode"));
+        assert!(!runtime.worker_base_prompt.contains("Coordinator Mode"));
+        assert!(runtime.worker_base_prompt.contains("Base instructions."));
+    }
+
+    #[tokio::test]
+    async fn plain_session_has_no_coordinator_overlay() {
+        let mut config = test_session_config();
+        config.system_prompt = "Base instructions.".into();
+        let runtime = runtime_with(config).await;
+        assert!(runtime.coordinator.is_none());
+        assert!(
+            !runtime
+                .conversation()
+                .system_prompt
+                .contains("Coordinator Mode")
+        );
+    }
+
+    #[tokio::test]
+    async fn json_schema_registers_structured_output() {
+        let mut config = test_session_config();
+        config.json_schema = Some(r#"{"type":"object"}"#.into());
+        let runtime = runtime_with(config).await;
+        assert!(
+            runtime
+                .executor()
+                .registry_arc()
+                .get("StructuredOutput")
+                .is_some()
+        );
+        assert!(
+            runtime
+                .conversation()
+                .system_prompt
+                .contains(crab_tools::builtin::structured_output::STRUCTURED_OUTPUT_PROMPT)
+        );
+    }
+
+    #[tokio::test]
+    async fn effort_and_budget_reach_the_loop_config() {
+        let mut config = test_session_config();
+        config.effort = Some("high".into());
+        config.max_budget_usd = Some(2.5);
+        let runtime = runtime_with(config).await;
+        assert!(runtime.loop_config().effort.is_some());
+        assert_eq!(runtime.loop_config().max_budget_usd, Some(2.5));
+    }
+
+    #[tokio::test]
+    async fn disabled_skills_leave_the_registry_empty() {
+        let mut config = test_session_config();
+        config.disable_skills = true;
+        let mut runtime = runtime_with(config).await;
+        assert!(runtime.skill_registry().is_empty());
+        assert_eq!(runtime.reload_skills(), 0);
+    }
+
+    #[tokio::test]
+    async fn run_turn_stops_once_the_session_budget_is_spent() {
+        let mut config = test_session_config();
+        config.max_budget_usd = Some(1.0);
+        let mut runtime = runtime_with(config).await;
+        let mut spent = CostAccumulator::default();
+        spent.record(&crab_core::model::TokenUsage::default(), 1.0);
+        runtime.merge_cost(&spent);
+
+        let (tx, _rx) = mpsc::channel(64);
+        let err = runtime
+            .run_turn("hello", tx, CancellationToken::new())
+            .await
+            .expect_err("an exhausted budget must stop the turn");
+        assert!(err.to_string().contains("maximum budget reached"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn resumed_cost_counts_toward_the_total_only() {
+        let mut runtime = runtime_with(test_session_config()).await;
+        runtime
+            .prior_cost
+            .record(&crab_core::model::TokenUsage::default(), 3.0);
+        assert!((runtime.cost().total_cost_usd - 3.0).abs() < f64::EPSILON);
+        assert!(runtime.cost.total_cost_usd.abs() < f64::EPSILON);
+    }
+
+    #[tokio::test]
+    async fn user_prompt_submit_without_hooks_is_a_no_op() {
+        let runtime = runtime_with(test_session_config()).await;
+        assert!(matches!(
+            runtime.fire_user_prompt_submit_hook("hi").await,
+            Ok(None)
+        ));
+    }
+
+    #[tokio::test]
+    async fn accepting_user_prompt_submit_hook_adds_no_context() {
+        use crab_core::hook::HookTrigger;
+        use crab_hooks::{HookDef, HookExecutor};
+        let mut runtime = runtime_with(test_session_config()).await;
+        runtime.loop_config_mut().hook_executor =
+            Some(Arc::new(HookExecutor::with_hooks(vec![HookDef {
+                trigger: HookTrigger::UserPromptSubmit,
+                command: "echo ok".into(),
+                timeout_secs: 10,
+                matcher: None,
+            }])));
+        assert!(matches!(
+            runtime.fire_user_prompt_submit_hook("hello").await,
+            Ok(None)
+        ));
+    }
+
+    #[tokio::test]
+    async fn team_markers_spawn_a_teammate_of_each_lifetime() {
+        use crab_core::message::Message;
+        let mut runtime = runtime_with(test_session_config()).await;
+        let (tx, _rx) = mpsc::channel(64);
+        runtime.ensure_team_runner(&tx);
+        let start = runtime.conversation().len();
+        runtime.conversation_mut().push(Message::tool_result(
+            "tu_1",
+            r#"{"action":"spawn_agent","task":"do something","name":"alice"}"#,
+            false,
+        ));
+        runtime.process_team_markers(start).await;
+        assert_eq!(runtime.team_runner.teammate_count(), 1);
+        assert_eq!(
+            runtime
+                .team_runner
+                .team()
+                .get_member("alice")
+                .unwrap()
+                .lifetime,
+            crab_team::roster::Lifetime::Resident
+        );
+        runtime.shutdown_teams().await;
+    }
+
+    #[tokio::test]
+    async fn non_spawn_markers_create_no_teammate() {
+        use crab_core::message::Message;
+        let mut runtime = runtime_with(test_session_config()).await;
+        let start = runtime.conversation().len();
+        runtime.conversation_mut().push(Message::tool_result(
+            "tu_1",
+            r#"{"action":"message_sent","to":"x","message":"hi"}"#,
+            false,
+        ));
+        runtime.process_team_markers(start).await;
+        assert_eq!(runtime.team_runner.teammate_count(), 0);
+        assert!(
+            !runtime
+                .conversation()
+                .messages()
+                .iter()
+                .any(|m| m.text().contains("<agent-result"))
+        );
+    }
+
+    #[test]
+    fn expand_skill_command_matches_command_skills() {
+        use crab_skills::{Skill, SkillTrigger};
+        let mut skills = SkillRegistry::new();
+        skills.register(Skill {
+            trigger: SkillTrigger::Command {
+                name: "review".into(),
+            },
+            ..Skill::new("review", "Review the code.")
+        });
+        let (skill, prompt) = expand_skill_command("/review", &skills).unwrap();
+        assert_eq!(skill.name, "review");
+        assert_eq!(prompt, "Review the code.");
+        let (_, prompt) = expand_skill_command("  /review src/main.rs ", &skills).unwrap();
+        assert_eq!(prompt, "Review the code.\n\nUser arguments: src/main.rs");
+        assert!(expand_skill_command("review", &skills).is_none());
+        assert!(expand_skill_command("/unknown", &skills).is_none());
+        assert!(expand_skill_command("/", &skills).is_none());
+    }
+
+    #[test]
+    fn memory_section_skips_empty_descriptions() {
+        use crab_memory::{MemoryFile, MemoryMetadata, MemoryType};
+        let memory = |name: &str, description: &str, body: &str| MemoryFile {
+            filename: format!("{name}.md"),
+            path: PathBuf::from(format!("{name}.md")),
+            metadata: MemoryMetadata {
+                name: name.into(),
+                description: description.into(),
+                memory_type: MemoryType::Project,
+                created_at: None,
+                updated_at: None,
+            },
+            body: body.into(),
+            mtime: None,
+        };
+        let section = format_memory_section(&[
+            memory("First", "desc1", "body1"),
+            memory("NoDesc", "", "Body only."),
+        ]);
+        assert!(section.starts_with("\n\n# Loaded Memories\n\n"));
+        assert!(section.contains("## First (type: project)\n> desc1\n\nbody1\n"));
+        assert!(section.contains("## NoDesc (type: project)\nBody only.\n"));
     }
 
     // ── Cron fired-prompt drain ─────────────────────────────────────────

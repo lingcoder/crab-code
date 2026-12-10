@@ -1,5 +1,4 @@
-//! [`SessionConfig`] — the flat value struct passed into
-//! [`super::session::AgentSession::new`].
+//! [`SessionConfig`] — the flat value struct a session runtime is built from.
 
 use std::path::PathBuf;
 

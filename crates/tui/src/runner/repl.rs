@@ -14,7 +14,6 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
 use crab_agents::runtime::{AgentRuntime, RuntimeInitMeta};
-use crab_api::LlmBackend;
 use crab_commands::CommandRegistry;
 use crab_core::event::Event;
 
@@ -36,7 +35,6 @@ pub(super) async fn run_loop(
     tui_rx: &mut mpsc::UnboundedReceiver<crate::event::TuiEvent>,
     init_rx: tokio::sync::oneshot::Receiver<(AgentRuntime, RuntimeInitMeta)>,
     watch_rx: &mut mpsc::UnboundedReceiver<crate::watcher::WatchEvent>,
-    backend: Arc<LlmBackend>,
     event_tx: mpsc::Sender<Event>,
     tagged_tx: mpsc::UnboundedSender<(u64, Event)>,
     perm_resp_tx: mpsc::UnboundedSender<(String, bool, Option<String>)>,
@@ -263,11 +261,7 @@ pub(super) async fn run_loop(
                                 query_epoch = query_epoch.wrapping_add(1);
                                 let engine_tx =
                                     spawn_query_event_forwarder(query_epoch, &tagged_tx);
-                                conv_return = Some(rt.spawn_query(
-                                    &backend,
-                                    engine_tx,
-                                    cancel.clone(),
-                                ));
+                                conv_return = Some(rt.spawn_query(engine_tx, cancel.clone()));
                             }
                             SubmitOutcome::Handled => {
                                 // Slash command fully handled locally — go
@@ -378,7 +372,7 @@ pub(super) async fn run_loop(
                         pre_query_len = rt.conversation().len();
                         query_epoch = query_epoch.wrapping_add(1);
                         let engine_tx = spawn_query_event_forwarder(query_epoch, &tagged_tx);
-                        conv_return = Some(rt.spawn_query(&backend, engine_tx, cancel.clone()));
+                        conv_return = Some(rt.spawn_query(engine_tx, cancel.clone()));
                         app.state = crate::app::AppState::Processing;
                     }
                 }
@@ -447,7 +441,7 @@ pub(super) async fn run_loop(
                         pre_query_len = rt.conversation().len();
                         query_epoch = query_epoch.wrapping_add(1);
                         let engine_tx = spawn_query_event_forwarder(query_epoch, &tagged_tx);
-                        conv_return = Some(rt.spawn_query(&backend, engine_tx, cancel.clone()));
+                        conv_return = Some(rt.spawn_query(engine_tx, cancel.clone()));
                     }
                     SubmitOutcome::Handled => {
                         app.state = crate::app::AppState::Idle;

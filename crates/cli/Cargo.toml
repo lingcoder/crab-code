@@ -21,10 +21,8 @@ crab-sandbox.workspace = true
 crab-tools.workspace = true
 crab-session.workspace = true
 crab-agents.workspace = true
-crab-commands.workspace = true
 crab-plugin.workspace = true
 crab-skills.workspace = true
-crab-team.workspace = true
 crab-acp.workspace = true
 crab-tui = { workspace = true, optional = true }
 clap.workspace = true

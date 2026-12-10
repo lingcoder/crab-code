@@ -1,11 +1,11 @@
 //! Coordinator Mode activation gate.
 //!
 //! Kept behind a dedicated module (rather than a bare `if config.coordinator_mode`
-//! in [`crate::session::AgentSession::new`]) so that future extensions —
+//! in [`crate::AgentRuntime::init`]) so that future extensions —
 //! settings.json overrides, per-project disables, GrowthBook-style kill
 //! switches — can land here without touching session init.
 
-use crate::session::SessionConfig;
+use crate::SessionConfig;
 
 /// Whether Coordinator Mode should be active for the given session config.
 ///

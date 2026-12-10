@@ -10,9 +10,9 @@
 //! `SessionConfig::coordinator_mode`). The Layer 1 pool ([`crate::teams::WorkerPool`])
 //! runs unconditional base infrastructure; Coordinator Mode is additive.
 //!
-//! Wiring: [`crate::session::AgentSession::new`] calls [`CoordinatorMode::from_config`];
-//! if it returns `Some(c)`, `c.apply(&mut registry, &mut system_prompt)` is
-//! invoked before the session is handed out.
+//! Wiring: [`crate::AgentRuntime::init`] calls [`CoordinatorMode::from_config`];
+//! if it returns `Some(c)`, the registry and system prompt are narrowed with
+//! `apply_registry` / `apply_prompt` before the runtime is handed out.
 //!
 //! See `docs/architecture.md` § Multi-Agent Three-Layer Architecture.
 

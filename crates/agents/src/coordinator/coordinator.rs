@@ -6,7 +6,7 @@ use crab_tools::registry::ToolRegistry;
 use super::gating;
 use super::prompt;
 use super::tool_acl;
-use crate::session::SessionConfig;
+use crate::SessionConfig;
 
 /// A Coordinator Mode activation. Holding one of these is proof that gating
 /// passed; callers can then [`Coordinator::apply`] the registry filter and
@@ -29,10 +29,6 @@ impl CoordinatorMode {
 
     /// Activate Coordinator Mode directly from the `coordinator_mode` bool,
     /// without needing a [`SessionConfig`] reference.
-    ///
-    /// Exists for call sites that already have the flag extracted (e.g.
-    /// [`crate::session::AgentSession::new`] snapshots it before partial
-    /// moves of the config).
     #[must_use]
     pub fn from_flag(coordinator_mode: bool) -> Option<Self> {
         coordinator_mode.then_some(Self { _priv: () })
