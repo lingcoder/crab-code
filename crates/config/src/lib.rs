@@ -4,7 +4,6 @@ pub mod gitignore;
 pub mod hooks;
 pub mod loader;
 pub mod merge;
-pub mod migration;
 pub mod model_alias;
 pub mod permission_mode;
 pub mod plugin_loader;
@@ -21,7 +20,6 @@ pub use crab_core::permission::stored::{
 };
 pub use loader::{CliFlags, ResolveContext, overlay_config, resolve};
 pub use merge::{dedup_preserving_order, merge_toml_values};
-pub use migration::migrate_settings;
 pub use validation::{
     ValidationError, validate_all_config_files, validate_config, validate_raw_file,
 };

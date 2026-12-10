@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub mod backend;
 pub mod config;
 pub mod denial;
-pub mod error;
 pub mod policy;
 pub mod traits;
 
@@ -30,7 +29,6 @@ pub use backend::{
 };
 pub use config::SandboxMode;
 pub use denial::{SANDBOX_DENIAL_HINT, is_likely_sandbox_denied};
-pub use error::SandboxError;
 pub use policy::{DerivedSandbox, PathAccess, PathRule, SandboxPolicy, WritableRoot};
 pub use traits::{PreparedCommand, Sandbox, SandboxBackend};
 

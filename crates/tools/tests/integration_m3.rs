@@ -549,7 +549,7 @@ fn expected_builtin_count() -> usize {
     let ps_enabled = cfg!(windows)
         && std::env::var("CRAB_USE_POWERSHELL_TOOL")
             .is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false" | "no" | "off"));
-    if ps_enabled { 40 } else { 39 }
+    if ps_enabled { 39 } else { 38 }
 }
 
 #[test]
@@ -592,7 +592,6 @@ fn all_expected_tools_registered() {
         "VerifyPlanExecution",
         "ListMcpResources",
         "ReadMcpResource",
-        "McpAuth",
         "SendUserFile",
     ];
     for name in &expected {

@@ -197,7 +197,6 @@ pub async fn query_loop(
     event_tx: mpsc::Sender<Event>,
     cancel: CancellationToken,
 ) -> crab_core::Result<()> {
-    let metrics = crab_telemetry::MetricsCollector::new();
     let context_mgr = ContextManager::default();
     let retry_policy = config.retry_policy.clone().unwrap_or_default();
     let mut state = LoopState::new(config);
@@ -244,7 +243,6 @@ pub async fn query_loop(
                 turn_index: state.turn_index,
             })
             .await;
-        let iter_span = crab_telemetry::metrics::agent_loop_span(state.turn_index as u32);
         state.turn_index += 1;
 
         // Build cache breakpoints
@@ -464,11 +462,9 @@ pub async fn query_loop(
                     if let Some(msg) = hr.message {
                         conversation.push(Message::user(msg));
                     }
-                    metrics.record(iter_span.finish(true));
                     continue;
                 }
             }
-            metrics.record(iter_span.finish(true));
             let _ = event_tx
                 .send(Event::MessageEnd {
                     usage: state.accumulated_usage.clone(),
@@ -560,8 +556,6 @@ pub async fn query_loop(
                 conversation.push(nested_msg);
             }
         }
-
-        metrics.record(iter_span.finish(true));
     }
 }
 

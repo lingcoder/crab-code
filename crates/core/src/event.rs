@@ -1,4 +1,3 @@
-use std::future::Future;
 use std::pin::Pin;
 
 use crate::model::TokenUsage;
@@ -223,18 +222,6 @@ impl From<Event> for SessionEvent {
     fn from(e: Event) -> Self {
         Self::Core(e)
     }
-}
-
-/// Trait for sending session events to a frontend.
-///
-/// Implementations might write to a `tokio::sync::broadcast` channel,
-/// a WebSocket, or an in-process event bus. The workspace avoids
-/// `async_trait` — implementors return a boxed future directly.
-pub trait EventSink: Send + Sync {
-    fn send(
-        &self,
-        event: SessionEvent,
-    ) -> Pin<Box<dyn Future<Output = crate::Result<()>> + Send + '_>>;
 }
 
 /// A stream of session events consumed by a frontend.
@@ -704,11 +691,5 @@ mod tests {
         #[allow(clippy::redundant_clone)]
         let cloned = se.clone();
         assert!(matches!(cloned, SessionEvent::Core(Event::Error { .. })));
-    }
-
-    #[test]
-    fn event_sink_is_object_safe() {
-        fn assert_object_safe(_: &dyn EventSink) {}
-        let _ = assert_object_safe;
     }
 }

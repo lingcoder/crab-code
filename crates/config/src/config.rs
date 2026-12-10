@@ -249,23 +249,18 @@ pub const fn local_config_file_name() -> &'static str {
 }
 
 /// Parse a TOML config string into a `Config`.
-///
-/// Applies schema migrations (if needed) on the raw value before
-/// deserialization so that older config files are transparently upgraded.
 fn parse_toml(content: &str) -> crab_core::Result<Config> {
     let toml_value: toml::Value = toml::from_str(content)
         .map_err(|e| crab_core::Error::Config(format!("TOML parse error: {e}")))?;
-    let mut json = toml_value_to_json(toml_value);
-    crate::migration::migrate_settings(&mut json);
+    let json = toml_value_to_json(toml_value);
     serde_json::from_value(json)
         .map_err(|e| crab_core::Error::Config(format!("config deserialization error: {e}")))
 }
 
 /// Recursively convert a `toml::Value` to a `serde_json::Value`.
 ///
-/// Used as a bridge so that the migration layer (which operates on JSON
-/// values for historical reasons) and the `serde_json::Value` fields
-/// inside `Config` (`mcp_servers`, `hooks`) keep working unchanged.
+/// Used as a bridge so that the `serde_json::Value` fields inside
+/// `Config` (`mcp_servers`, `hooks`) deserialize from TOML input.
 /// Crate-internal export used by the validation module.
 pub(crate) fn toml_value_to_json_for_validation(value: toml::Value) -> serde_json::Value {
     toml_value_to_json(value)

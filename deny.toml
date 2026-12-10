@@ -6,9 +6,9 @@ ignore = [
     # the crate is abandoned so no upgrade clears the advisory.
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained via pdf_oxide, no successor upgrade available" },
     # chrono is unmaintained (maintenance status, not a vulnerability).
-    # Still pulled in transitively by croner, oauth2 and pdf_oxide, so
+    # Still pulled in transitively by croner, pdf_oxide and rmcp, so
     # dropping our direct uses would not clear the advisory.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, required transitively by croner/oauth2/pdf_oxide" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, required transitively by croner/pdf_oxide/rmcp" },
     # zbus ecosystem merged into zbus 6.0 (zvariant→wire, zbus_names→names).
     # Transitive via keyring → secret-service → zbus 5.19.0. zbus 6 not yet
     # released. Linux-only credential storage; no security impact from merge.

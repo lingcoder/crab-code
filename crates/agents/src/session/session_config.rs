@@ -57,8 +57,6 @@ pub struct SessionConfig {
     pub disable_skills: bool,
     /// Extra API beta headers.
     pub beta_headers: Vec<String>,
-    /// Connect to IDE extension.
-    pub ide_connect: bool,
 
     // ─── Coordinator Mode gating ───
     /// Enable Layer 2b Coordinator Mode (tool ACL + anti-pattern prompt overlay).
@@ -114,7 +112,6 @@ mod tests {
             plugin_dirs: Vec::new(),
             disable_skills: false,
             beta_headers: Vec::new(),
-            ide_connect: false,
             coordinator_mode: false,
             team_mode: crab_team::TeamMode::LeaderWorker,
             default_shell: "bash".into(),

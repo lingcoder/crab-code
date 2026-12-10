@@ -12,7 +12,8 @@ use crab_core::model::{ModelId, TokenUsage};
 use crab_core::permission::{PermissionMode, PermissionPolicy};
 use crab_core::task::{TaskList, TaskStatus, shared_task_list};
 use crab_core::tool::{ToolContext, ToolOutput, ToolOutputContent};
-use crab_session::{MemoryStore, SessionHistory};
+use crab_memory::MemoryStore;
+use crab_session::SessionHistory;
 use crab_tools::builtin::agent::AGENT_TOOL_NAME;
 use crab_tools::builtin::bash::BASH_TOOL_NAME;
 use crab_tools::builtin::create_default_registry;
@@ -73,7 +74,6 @@ fn test_session_config() -> SessionConfig {
         plugin_dirs: Vec::new(),
         disable_skills: false,
         beta_headers: Vec::new(),
-        ide_connect: false,
         coordinator_mode: false,
         team_mode: crab_team::TeamMode::LeaderWorker,
         default_shell: "bash".into(),

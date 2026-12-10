@@ -13,9 +13,10 @@ use crab_core::model::ModelId;
 use crab_core::tool::ToolContext;
 use crab_engine::QueryConfig;
 use crab_mcp::McpManager;
+use crab_memory::MemoryStore;
 use crab_session::{
-    CompactionClient, CompactionConfig, Conversation, CostAccumulator, FileHistory, MemoryStore,
-    SessionHistory, SessionMetadata, compact_with_config, expand_at_mentions,
+    CompactionClient, CompactionConfig, Conversation, CostAccumulator, FileHistory, SessionHistory,
+    SessionMetadata, compact_with_config, expand_at_mentions,
 };
 use crab_skills::SkillRegistry;
 use crab_tools::builtin::cron::{FiredPromptQueue, SharedCronStore, shared_cron_store};
@@ -1402,7 +1403,6 @@ mod tests {
             plugin_dirs: Vec::new(),
             disable_skills: false,
             beta_headers: Vec::new(),
-            ide_connect: false,
             coordinator_mode: false,
             team_mode: crab_team::TeamMode::LeaderWorker,
             default_shell: "bash".into(),

@@ -1,12 +1,9 @@
-pub mod auto_dream;
 pub mod builtin;
 pub mod coordinator;
 pub mod definition;
 pub mod llm_compaction_client;
 pub mod mcp_skills;
-pub mod proactive;
 pub mod prompt;
-pub mod repl_commands;
 pub mod runtime;
 pub mod session;
 pub mod summarizer;
@@ -18,7 +15,6 @@ pub use crab_team::TeamMode;
 pub use definition::{AgentColor, AgentDefinition, AgentSource, ToolSet};
 pub use llm_compaction_client::LlmCompactionClient;
 pub use prompt::{build_system_prompt, build_system_prompt_with_memories};
-pub use repl_commands::{CommandResult, ReplCommand};
 pub use runtime::{
     AgentRuntime, CompactNowResult, NotificationHookSink, QueryTaskResult, RuntimeInitConfig,
     RuntimeInitMeta, TeamMemberSnapshot, TeamSnapshot,

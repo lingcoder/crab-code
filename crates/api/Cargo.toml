@@ -17,7 +17,6 @@ serde_json.workspace = true
 eventsource-stream.workspace = true
 futures.workspace = true
 thiserror.workspace = true
-mime_guess.workspace = true
 tracing.workspace = true
 httpdate.workspace = true
 urlencoding.workspace = true
@@ -25,9 +24,6 @@ aws-smithy-eventstream = { workspace = true, optional = true }
 aws-smithy-types = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [features]
 default = []
