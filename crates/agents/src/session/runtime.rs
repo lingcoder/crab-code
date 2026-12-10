@@ -197,7 +197,7 @@ impl AgentSession {
         };
         // Session-scoped read-state tracker so Read records reads and Edit/Write
         // can enforce read-before-edit and detect out-of-band changes.
-        let (record_read, read_state) = crab_core::tool::new_read_state_tracker();
+        let (record_read, read_state) = crab_tools::read_state::new_read_state_tracker();
 
         let tool_ctx = ToolContext {
             working_dir: session_config.working_dir,

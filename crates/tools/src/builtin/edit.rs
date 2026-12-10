@@ -492,7 +492,7 @@ mod tests {
         crab_core::tool::RecordReadFn,
         crab_core::tool::ReadStateFn,
     ) {
-        let (record_read, read_state) = crab_core::tool::new_read_state_tracker();
+        let (record_read, read_state) = crate::read_state::new_read_state_tracker();
         let mut ctx = test_ctx();
         ctx.ext.record_read = Some(record_read.clone());
         ctx.ext.read_state = Some(read_state.clone());

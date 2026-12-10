@@ -341,43 +341,6 @@ pub type RecordReadFn = Arc<dyn Fn(&Path, ReadRecord) + Send + Sync>;
 /// read-before-edit.
 pub type ReadStateFn = Arc<dyn Fn(&Path) -> Option<ReadRecord> + Send + Sync>;
 
-/// Canonical key for read-state tracking: the canonicalized path, falling back
-/// to the path as-given when it cannot be resolved (e.g. a not-yet-created
-/// file). Record and lookup must use the same key.
-#[must_use]
-pub fn canonical_read_key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
-/// Build a fresh session-scoped read-state tracker, returning the
-/// `(record, lookup)` closure pair to wire into [`ToolContextExt`]. Both share
-/// one in-memory store keyed by canonicalized path.
-#[must_use]
-pub fn new_read_state_tracker() -> (RecordReadFn, ReadStateFn) {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    let store: Arc<Mutex<HashMap<PathBuf, ReadRecord>>> = Arc::new(Mutex::new(HashMap::new()));
-    let record: RecordReadFn = {
-        let store = Arc::clone(&store);
-        Arc::new(move |path: &Path, record: ReadRecord| {
-            if let Ok(mut map) = store.lock() {
-                map.insert(canonical_read_key(path), record);
-            }
-        })
-    };
-    let lookup: ReadStateFn = {
-        let store = Arc::clone(&store);
-        Arc::new(move |path: &Path| {
-            store
-                .lock()
-                .ok()
-                .and_then(|map| map.get(&canonical_read_key(path)).cloned())
-        })
-    };
-    (record, lookup)
-}
-
 /// Channel map type for pending `AskUserQuestion` prompts.
 pub type UserPromptChannels = Arc<Mutex<HashMap<String, oneshot::Sender<String>>>>;
 

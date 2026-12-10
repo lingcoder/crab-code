@@ -409,7 +409,7 @@ impl AgentRuntime {
 
         // Session-scoped read-state tracker so Read records reads and Edit/Write
         // can enforce read-before-edit and detect out-of-band changes.
-        let (record_read, read_state) = crab_core::tool::new_read_state_tracker();
+        let (record_read, read_state) = crab_tools::read_state::new_read_state_tracker();
 
         let team_mode = config.session_config.team_mode;
         let job_registry = Arc::new(std::sync::Mutex::new(crab_core::job::JobRegistry::new()));
