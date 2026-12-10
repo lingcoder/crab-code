@@ -23,17 +23,17 @@ pub struct Cli {
     pub prompt: Option<String>,
 
     /// LLM provider: "anthropic" (default) or "openai"
-    #[arg(long, default_value = "anthropic")]
-    pub provider: String,
+    #[arg(long)]
+    pub provider: Option<String>,
 
     /// Model ID override (e.g. "claude-sonnet-4-6", "gpt-4o").
     /// Supports aliases: "sonnet", "opus", "haiku".
     #[arg(long, short)]
     pub model: Option<String>,
 
-    /// Maximum output tokens
-    #[arg(long, default_value = "4096")]
-    pub max_tokens: u32,
+    /// Maximum output tokens (default: `max_tokens` setting, else 4096)
+    #[arg(long)]
+    pub max_tokens: Option<u32>,
 
     /// Trust in-project file operations (skip confirmation for project writes)
     #[arg(long, short = 't')]

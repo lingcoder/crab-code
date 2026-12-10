@@ -17,6 +17,7 @@ crab-session.workspace = true
 crab-tools.workspace = true
 crab-api.workspace = true
 crab-mcp.workspace = true
+crab-plugin.workspace = true
 crab-team.workspace = true
 crab-skills.workspace = true
 serde.workspace = true

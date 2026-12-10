@@ -10,20 +10,12 @@
 
 use std::sync::Arc;
 
-use crab_api::LlmBackend;
 use crab_api::rate_limit::RetryPolicy;
 use crab_config::effort::EffortLevel;
-use crab_core::event::Event;
 use crab_core::model::ModelId;
 use crab_core::query::QuerySource;
-use crab_core::tool::ToolContext;
 use crab_hooks::HookExecutor;
-use crab_session::{
-    CompactionClient, CompactionConfig, Conversation, CostAccumulator, SessionPersister,
-};
-use crab_tools::executor::ToolExecutor;
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
+use crab_session::{CompactionClient, CompactionConfig, SessionPersister};
 
 #[path = "loop.rs"]
 pub mod query_loop;
@@ -38,12 +30,11 @@ pub use tool_orchestration::{
     ToolCallRef, execute_tool_calls, partition_tool_calls, tool_results_message,
 };
 
-/// Unified query configuration — merged from the former `QueryLoopConfig`
-/// and `QueryEngineConfig` in `crab-agents` v2.2.
+/// Query configuration.
 ///
 /// Owns everything the loop needs to run one or more turns of LLM + tool
 /// execution. Does not include conversation state or an event channel;
-/// those are passed as separate parameters to [`QueryEngine::run`].
+/// those are passed as separate parameters to [`query_loop`].
 #[derive(Clone)]
 pub struct QueryConfig {
     /// Model identifier to invoke for each API request.
@@ -84,77 +75,4 @@ pub struct QueryConfig {
     /// Per-turn message persister for crash-resilient JSONL transcripts.
     /// When set, each message is appended to disk as it enters the conversation.
     pub session_persister: Option<Arc<dyn SessionPersister>>,
-}
-
-/// Query engine — bundles the immutable handles needed to run the loop.
-///
-/// Created once per session by `crab-agents` (or a headless host) and reused for
-/// every query. Holds references to the backend, tool executor, and
-/// configuration; does not own the `Conversation` (passed in per call).
-pub struct QueryEngine {
-    pub backend: Arc<LlmBackend>,
-    pub executor: ToolExecutor,
-    pub tool_ctx: ToolContext,
-    pub config: QueryConfig,
-    pub cost: CostAccumulator,
-    pub event_tx: mpsc::Sender<Event>,
-    pub cancel: CancellationToken,
-}
-
-impl QueryEngine {
-    /// Create a new query engine.
-    pub fn new(
-        config: QueryConfig,
-        backend: Arc<LlmBackend>,
-        executor: ToolExecutor,
-        tool_ctx: ToolContext,
-        event_tx: mpsc::Sender<Event>,
-        cancel: CancellationToken,
-    ) -> Self {
-        Self {
-            backend,
-            executor,
-            tool_ctx,
-            config,
-            cost: CostAccumulator::default(),
-            event_tx,
-            cancel,
-        }
-    }
-
-    /// Drive the full query loop against the given conversation.
-    pub async fn run(&mut self, conversation: &mut Conversation) -> crab_core::Result<()> {
-        query_loop::query_loop(
-            conversation,
-            &self.backend,
-            &self.executor,
-            &self.tool_ctx,
-            &self.config,
-            &mut self.cost,
-            self.event_tx.clone(),
-            self.cancel.clone(),
-        )
-        .await
-    }
-
-    /// Fire post-response background tasks (memory extraction, etc.).
-    ///
-    /// Non-blocking — spawns a task and returns immediately.
-    pub fn post_response_hooks(&self, conversation: &Conversation) {
-        let messages = conversation.messages().to_vec();
-        let source = self.config.source.clone();
-
-        tokio::spawn(async move {
-            if matches!(source, QuerySource::Repl | QuerySource::Agent { .. }) {
-                let extraction =
-                    crab_session::memory_extract::extract_memories_from_conversation(&messages);
-                if !extraction.memories.is_empty() {
-                    tracing::debug!(
-                        count = extraction.memories.len(),
-                        "post-response: extracted memories"
-                    );
-                }
-            }
-        });
-    }
 }

@@ -88,12 +88,7 @@ pub(super) async fn handle_submit(
         };
     }
 
-    if let Some(skill) = rt.skill_registry().find_command(command) {
-        let mut prompt = skill.content.clone();
-        if !args.is_empty() {
-            prompt.push_str("\n\nUser arguments: ");
-            prompt.push_str(args);
-        }
+    if let Some((_, prompt)) = rt.expand_skill_command(trimmed) {
         return SubmitOutcome::SpawnQuery(prompt);
     }
 

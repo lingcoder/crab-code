@@ -1,11 +1,13 @@
 //! M7b E2E integration tests.
 //!
-//! Tests the full integration of `TeamRunner`, `AgentSession`, `AgentTool`,
+//! Tests the full integration of `TeamRunner`, `AgentRuntime`, `AgentTool`,
 //! `TaskTools`, `SkillRegistry`, and Worker together.
 
 use std::sync::Arc;
 
-use crab_agents::{AgentSession, SessionConfig, TeamRunner, WorkerResult};
+use crab_agents::{
+    AgentRuntime, PermissionWiring, RuntimeInitConfig, SessionConfig, TeamRunner, WorkerResult,
+};
 use crab_api::LlmBackend;
 use crab_core::message::{ContentBlock, Message, Role};
 use crab_core::model::{ModelId, TokenUsage};
@@ -122,26 +124,44 @@ async fn team_runner_spawns_both_lifetimes_onto_one_roster() {
     assert_eq!(runner.team().len(), 1);
 }
 
-// ─── AgentSession + Memory + History integration ───
+// ─── AgentRuntime + Memory + History integration ───
 
-#[test]
-fn session_creates_with_all_components() {
-    let backend = test_backend();
-    let registry = create_default_registry();
-    let session = AgentSession::new(test_session_config(), backend, registry);
-
-    // Session has event channels, cancel token, and conversation
-    assert!(session.conversation.is_empty());
-    assert!(!session.cancel.is_cancelled());
+async fn init_runtime(session_config: SessionConfig) -> AgentRuntime {
+    AgentRuntime::init(RuntimeInitConfig {
+        session_config,
+        backend: test_backend(),
+        mcp_servers: None,
+        skill_dirs: Vec::new(),
+        permission: PermissionWiring::Unattended,
+        hooks: None,
+        disable_hooks: false,
+        cache_enabled: true,
+    })
+    .await
+    .0
 }
 
-#[test]
-fn session_with_memory_and_history() {
+#[tokio::test]
+async fn runtime_creates_with_all_components() {
+    let runtime = init_runtime(test_session_config()).await;
+
+    assert!(runtime.conversation().is_empty());
+    assert!(!runtime.cancellation_token().is_cancelled());
+    assert!(
+        runtime
+            .executor()
+            .registry_arc()
+            .get(BASH_TOOL_NAME)
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn runtime_with_memory_and_history() {
     let dir = tempfile::tempdir().unwrap();
     let memory_dir = dir.path().join("memory");
     let sessions_dir = dir.path().join("sessions");
 
-    // Pre-write a memory file
     let store = MemoryStore::new(memory_dir.clone());
     store
         .save(
@@ -150,10 +170,12 @@ fn session_with_memory_and_history() {
         )
         .unwrap();
 
-    // Pre-save a session
     let history = SessionHistory::new(sessions_dir.clone());
     history
-        .save("prev", &[Message::user("previous input")])
+        .save(
+            "prev",
+            &[Message::user("previous input"), Message::assistant("ok")],
+        )
         .unwrap();
 
     let mut config = test_session_config();
@@ -161,13 +183,14 @@ fn session_with_memory_and_history() {
     config.sessions_dir = Some(sessions_dir);
     config.resume_session_id = Some("prev".into());
 
-    let session = AgentSession::new(config, test_backend(), create_default_registry());
+    let runtime = init_runtime(config).await;
 
-    // Memory injected into system prompt
-    assert!(session.conversation.system_prompt.contains("Memory body"));
-    // Resumed messages present
-    assert_eq!(session.conversation.len(), 1);
-    assert_eq!(session.conversation.messages()[0].text(), "previous input");
+    assert!(runtime.conversation().system_prompt.contains("Memory body"));
+    assert_eq!(runtime.conversation().len(), 2);
+    assert_eq!(
+        runtime.conversation().messages()[0].text(),
+        "previous input"
+    );
 }
 
 // ─── AgentTool output format ───
@@ -449,21 +472,6 @@ fn worker_result_is_cloneable_and_keeps_identity() {
     assert_eq!(cloned.output, result.output);
     assert_eq!(cloned.success, result.success);
     assert_eq!(cloned.usage.input_tokens, result.usage.input_tokens);
-}
-
-// ─── Session event channel ───
-
-#[tokio::test]
-async fn session_cancel_stops_agent() {
-    let session = AgentSession::new(
-        test_session_config(),
-        test_backend(),
-        create_default_registry(),
-    );
-
-    assert!(!session.cancel.is_cancelled());
-    session.cancel();
-    assert!(session.cancel.is_cancelled());
 }
 
 // ─── Full registry has expected tools ───
