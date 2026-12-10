@@ -39,7 +39,7 @@ use crate::vim::VimHandler;
 /// Main TUI application.
 pub struct App {
     /// Tool registry — used to call rendering hooks (`format_use_summary`, `format_result`).
-    pub tool_registry: Option<std::sync::Arc<crab_agents::ToolRegistry>>,
+    pub tool_registry: Option<std::sync::Arc<crab_tools::registry::ToolRegistry>>,
     /// Current application state.
     pub state: AppState,
     /// Text input component.
@@ -131,7 +131,7 @@ pub struct App {
     /// `None` until `init_persistent_permissions` is called (after the home
     /// directory is known). Once loaded, permanent rules are merged into
     /// `session_grants` so they survive across sessions.
-    pub permission_rules: Option<crab_core::permission::stored::PermissionRuleSet>,
+    pub permission_rules: Option<crab_config::permissions::PermissionRuleSet>,
     /// Open the resume picker once the runtime is ready (set from bare
     /// `--resume`; consumed by `push_startup_overlays`).
     pub open_resume_picker: bool,
@@ -481,7 +481,7 @@ impl App {
     /// [`replay_start_index`]: everything before the last compaction
     /// boundary is dropped (its content is summarized into the boundary),
     /// and at most [`MAX_REPLAY_MESSAGES`] trailing messages are shown.
-    pub fn load_session_messages(&mut self, conversation: &crab_agents::Conversation) {
+    pub fn load_session_messages(&mut self, conversation: &crab_session::Conversation) {
         use crab_core::message::{ContentBlock, Role};
 
         self.reset_for_new_session();
@@ -532,7 +532,7 @@ impl App {
                 });
                 if matches!(messages.get(idx + 1), Some(next)
                     if next.role == Role::Assistant
-                        && next.text() == crab_agents::COMPACT_SUMMARY_ACK)
+                        && next.text() == crab_session::COMPACT_SUMMARY_ACK)
                 {
                     idx += 1;
                 }
@@ -563,7 +563,7 @@ impl App {
     /// [`reset_for_new_session`]: Self::reset_for_new_session
     pub fn load_session_with_grants(
         &mut self,
-        conversation: &crab_agents::Conversation,
+        conversation: &crab_session::Conversation,
         grants: &[String],
     ) {
         self.load_session_messages(conversation);
@@ -760,10 +760,10 @@ impl App {
     /// malformed files are silently treated as empty (consistent with
     /// `PermissionRuleSet::load`).
     pub fn init_persistent_permissions(&mut self, home_dir: &std::path::Path) {
-        use crab_core::permission::stored::{RuleScope, RuleVerdict};
+        use crab_config::permissions::{RuleScope, RuleVerdict};
 
-        let path = crab_core::permission::stored::PermissionRuleSet::global_path(home_dir);
-        let mut rule_set = crab_core::permission::stored::PermissionRuleSet::new(path);
+        let path = crab_config::permissions::PermissionRuleSet::global_path(home_dir);
+        let mut rule_set = crab_config::permissions::PermissionRuleSet::new(path);
         if rule_set.load().is_err() {
             // Corrupt or unreadable — start clean, don't crash the TUI.
             return;
@@ -785,7 +785,7 @@ impl App {
     /// `session_grants.insert()`. Writes are best-effort — a failure logs a
     /// warning but does not block the TUI.
     pub fn persist_grant(&mut self, grant_key: &str) {
-        use crab_core::permission::stored::{RuleScope, RuleVerdict, StoredPermissionRule};
+        use crab_config::permissions::{RuleScope, RuleVerdict, StoredPermissionRule};
 
         let Some(rule_set) = self.permission_rules.as_mut() else {
             return; // persistence not initialised (e.g. unit tests)
@@ -795,7 +795,7 @@ impl App {
             tool_pattern: grant_key.to_string(),
             verdict: RuleVerdict::Allow,
             scope: RuleScope::Permanent,
-            created_at: crab_core::permission::now_iso8601(),
+            created_at: crab_config::permissions::now_iso8601(),
             context: None,
         };
         rule_set.add_rule(rule);
@@ -936,8 +936,8 @@ fn is_compact_boundary(msg: &crab_core::message::Message) -> bool {
         return false;
     }
     let text = msg.text();
-    text.starts_with(crab_agents::COMPACT_SUMMARY_USER_PREFIX)
-        || text.starts_with(crab_agents::COMPACT_HEURISTIC_USER_PREFIX)
+    text.starts_with(crab_session::COMPACT_SUMMARY_USER_PREFIX)
+        || text.starts_with(crab_session::COMPACT_HEURISTIC_USER_PREFIX)
 }
 
 /// First message index to replay on resume: the later of the last compaction
@@ -954,7 +954,7 @@ fn replay_start_index(messages: &[crab_core::message::Message]) -> usize {
 /// live turns share the same cell types.
 fn replay_message(
     msg: &crab_core::message::Message,
-    registry: Option<&crab_agents::ToolRegistry>,
+    registry: Option<&crab_tools::registry::ToolRegistry>,
     tool_meta: &HashMap<String, (String, serde_json::Value)>,
     tool_errors: &HashMap<String, bool>,
     show_thinking: bool,
@@ -1056,7 +1056,7 @@ fn build_tool_use_cell(
     id: &str,
     name: &str,
     input: &serde_json::Value,
-    registry: Option<&crab_agents::ToolRegistry>,
+    registry: Option<&crab_tools::registry::ToolRegistry>,
     tool_errors: &HashMap<String, bool>,
 ) -> ChatMessage {
     let tool_ref = registry.and_then(|r| r.get(name));
@@ -1086,7 +1086,7 @@ fn build_tool_result_cell(
     tool_use_id: &str,
     content: &str,
     is_error: bool,
-    registry: Option<&crab_agents::ToolRegistry>,
+    registry: Option<&crab_tools::registry::ToolRegistry>,
     tool_meta: &HashMap<String, (String, serde_json::Value)>,
 ) -> ChatMessage {
     use crab_core::tool::{ToolOutput, ToolOutputContent};
@@ -2755,14 +2755,14 @@ mod tests {
 
     #[test]
     fn resume_collapses_llm_summary_pair_into_boundary() {
-        let mut conv = crab_agents::Conversation::new("s1".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s1".into(), String::new(), 100_000);
         conv.push_user("hello");
         conv.push_assistant("hi there");
         conv.push_user(format!(
             "{}\nold stuff happened",
-            crab_agents::COMPACT_SUMMARY_USER_PREFIX
+            crab_session::COMPACT_SUMMARY_USER_PREFIX
         ));
-        conv.push_assistant(crab_agents::COMPACT_SUMMARY_ACK);
+        conv.push_assistant(crab_session::COMPACT_SUMMARY_ACK);
         conv.push_user("what next?");
 
         let mut app = App::new("test");
@@ -2780,11 +2780,11 @@ mod tests {
         assert_eq!(boundaries, 1);
         assert!(!messages_contain(
             &app.messages,
-            crab_agents::COMPACT_SUMMARY_USER_PREFIX
+            crab_session::COMPACT_SUMMARY_USER_PREFIX
         ));
         assert!(!messages_contain(
             &app.messages,
-            crab_agents::COMPACT_SUMMARY_ACK
+            crab_session::COMPACT_SUMMARY_ACK
         ));
         assert!(messages_contain(&app.messages, "what next?"));
         assert!(
@@ -2795,10 +2795,10 @@ mod tests {
 
     #[test]
     fn resume_collapses_heuristic_summary_into_boundary() {
-        let mut conv = crab_agents::Conversation::new("s2".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s2".into(), String::new(), 100_000);
         conv.push_user(format!(
             "{}\n\nsummary body",
-            crab_agents::COMPACT_HEURISTIC_USER_PREFIX
+            crab_session::COMPACT_HEURISTIC_USER_PREFIX
         ));
         conv.push_user("resumed question");
 
@@ -2819,16 +2819,16 @@ mod tests {
 
     #[test]
     fn resume_slices_from_last_of_multiple_boundaries() {
-        let mut conv = crab_agents::Conversation::new("s3".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s3".into(), String::new(), 100_000);
         conv.push_user("first");
         conv.push_user(format!(
             "{}\nsummary A",
-            crab_agents::COMPACT_HEURISTIC_USER_PREFIX
+            crab_session::COMPACT_HEURISTIC_USER_PREFIX
         ));
         conv.push_user("middle");
         conv.push_user(format!(
             "{}\nsummary B",
-            crab_agents::COMPACT_HEURISTIC_USER_PREFIX
+            crab_session::COMPACT_HEURISTIC_USER_PREFIX
         ));
         conv.push_user("after");
 
@@ -2850,7 +2850,7 @@ mod tests {
 
     #[test]
     fn resume_caps_replay_at_max_messages() {
-        let mut conv = crab_agents::Conversation::new("s4".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s4".into(), String::new(), 100_000);
         for i in 0..(MAX_REPLAY_MESSAGES + 50) {
             conv.push_user(format!("unique-{i}-marker"));
         }
@@ -2872,7 +2872,7 @@ mod tests {
     fn resume_replays_tool_session_without_empty_user_shell() {
         use crab_core::message::{ContentBlock, Message, Role};
 
-        let mut conv = crab_agents::Conversation::new("s5".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s5".into(), String::new(), 100_000);
         conv.push_user("read the file");
         conv.push(Message::new(
             Role::Assistant,
@@ -2919,7 +2919,7 @@ mod tests {
     fn resume_tool_use_status_reflects_result_error() {
         use crab_core::message::{ContentBlock, Message, Role};
 
-        let mut conv = crab_agents::Conversation::new("s6".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s6".into(), String::new(), 100_000);
         conv.push(Message::new(
             Role::Assistant,
             vec![ContentBlock::tool_use(
@@ -2960,7 +2960,7 @@ mod tests {
     fn resume_replays_thinking_block() {
         use crab_core::message::{ContentBlock, Message, Role};
 
-        let mut conv = crab_agents::Conversation::new("s7".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s7".into(), String::new(), 100_000);
         conv.push(Message::new(
             Role::Assistant,
             vec![
@@ -3001,7 +3001,7 @@ mod tests {
 
     #[test]
     fn resume_load_with_grants_survives_reset() {
-        let mut conv = crab_agents::Conversation::new("s8".into(), String::new(), 100_000);
+        let mut conv = crab_session::Conversation::new("s8".into(), String::new(), 100_000);
         conv.push_user("hello");
 
         let mut app = App::new("test");
@@ -3020,7 +3020,7 @@ mod tests {
 
     #[test]
     fn persistent_permissions_seed_session_grants() {
-        use crab_core::permission::stored::{
+        use crab_config::permissions::{
             PermissionRuleSet, RuleScope, RuleVerdict, StoredPermissionRule,
         };
 
@@ -3058,7 +3058,7 @@ mod tests {
 
     #[test]
     fn persist_grant_writes_to_disk() {
-        use crab_core::permission::stored::PermissionRuleSet;
+        use crab_config::permissions::PermissionRuleSet;
 
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();

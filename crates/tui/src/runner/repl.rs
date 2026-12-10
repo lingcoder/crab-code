@@ -13,8 +13,8 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 
-use crab_agents::LlmBackend;
 use crab_agents::runtime::{AgentRuntime, RuntimeInitMeta};
+use crab_api::LlmBackend;
 use crab_commands::CommandRegistry;
 use crab_core::event::Event;
 
@@ -177,7 +177,7 @@ pub(super) async fn run_loop(
                     state = Some(runtime);
                     if let Some(ref rt) = state {
                         rt.fire_lifecycle_hook(
-                            crab_agents::HookTrigger::SessionStart,
+                            crab_core::hook::HookTrigger::SessionStart,
                             Some(session_id),
                             if working_dir.is_empty() {
                                 None
@@ -281,7 +281,7 @@ pub(super) async fn run_loop(
                                 // SessionEnd, save, break out of run_loop.
                                 cancel.cancel();
                                 rt.fire_lifecycle_hook(
-                                    crab_agents::HookTrigger::SessionEnd,
+                                    crab_core::hook::HookTrigger::SessionEnd,
                                     Some(session_id),
                                     if app.working_dir.is_empty() {
                                         None
@@ -418,7 +418,7 @@ pub(super) async fn run_loop(
                 if let Some(ref rt) = state {
                     let working_dir = &app.working_dir;
                     rt.fire_lifecycle_hook(
-                        crab_agents::HookTrigger::SessionEnd,
+                        crab_core::hook::HookTrigger::SessionEnd,
                         Some(session_id),
                         if working_dir.is_empty() {
                             None
@@ -456,7 +456,7 @@ pub(super) async fn run_loop(
                     SubmitOutcome::Quit => {
                         cancel.cancel();
                         rt.fire_lifecycle_hook(
-                            crab_agents::HookTrigger::SessionEnd,
+                            crab_core::hook::HookTrigger::SessionEnd,
                             Some(session_id),
                             if app.working_dir.is_empty() {
                                 None
@@ -537,7 +537,7 @@ pub(super) async fn run_loop(
             AppAction::FireSetupHook { project_path } => {
                 if let Some(ref rt) = state {
                     rt.fire_lifecycle_hook(
-                        crab_agents::HookTrigger::Setup,
+                        crab_core::hook::HookTrigger::Setup,
                         Some(session_id),
                         Some(std::path::Path::new(&project_path)),
                     );
@@ -762,7 +762,7 @@ fn reload_settings(app: &mut App, rt: Option<&mut AgentRuntime>) -> Vec<String> 
 
 /// Convert session metadata into sidebar entries for the TUI.
 fn to_sidebar_entries(
-    metas: &[crab_agents::SessionMetadata],
+    metas: &[crab_session::SessionMetadata],
 ) -> Vec<crate::components::session_sidebar::SessionEntry> {
     metas
         .iter()

@@ -2,8 +2,8 @@
 //! renders the same call/result cells a live turn would produce — no empty
 //! `❯` shell for the `tool_result` user message.
 
-use crab_agents::Conversation;
 use crab_core::message::{ContentBlock, Message, Role};
+use crab_session::Conversation;
 use crab_tui::app::App;
 use crab_tui::history::group_messages;
 

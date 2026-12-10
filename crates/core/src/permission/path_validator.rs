@@ -239,9 +239,10 @@ impl PathValidator {
         }
     }
 
-    /// Expand a permission path that may contain `~` or `$HOME` references,
-    /// resolving relative to the given settings directory.
-    pub fn expand_permission_path(raw: &str, settings_dir: &Path) -> PathBuf {
+    /// Expand a permission path that may contain a `~` reference, resolving
+    /// relative paths against the given settings directory. `~` is left
+    /// unexpanded when `home` is `None`.
+    pub fn expand_permission_path(raw: &str, settings_dir: &Path, home: Option<&Path>) -> PathBuf {
         let raw = raw.trim();
 
         // Strip surrounding quotes
@@ -253,18 +254,18 @@ impl PathValidator {
 
         // Tilde expansion: only expand bare `~` or `~/...`, NOT `~user`
         if raw == "~"
-            && let Some(home) = home_dir()
+            && let Some(home) = home
         {
-            return home;
+            return home.to_path_buf();
         }
         if let Some(rest) = raw.strip_prefix("~/")
-            && let Some(home) = home_dir()
+            && let Some(home) = home
         {
             return home.join(rest);
         }
         #[cfg(windows)]
         if let Some(rest) = raw.strip_prefix("~\\")
-            && let Some(home) = home_dir()
+            && let Some(home) = home
         {
             return home.join(rest);
         }
@@ -388,19 +389,6 @@ fn normalize_path(path: &Path) -> Option<PathBuf> {
     Some(normalized)
 }
 
-/// Get the user's home directory. `HOME` is checked on all platforms before
-/// the Windows-only `USERPROFILE` so tests and overrides behave uniformly.
-fn home_dir() -> Option<PathBuf> {
-    if let Ok(home) = std::env::var("HOME") {
-        return Some(PathBuf::from(home));
-    }
-    #[cfg(windows)]
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        return Some(PathBuf::from(profile));
-    }
-    None
-}
-
 // Tests
 
 #[cfg(test)]
@@ -522,25 +510,30 @@ mod tests {
     #[test]
     fn expand_permission_path_tilde() {
         let settings = PathBuf::from("/fake/settings");
-        if let Some(home) = home_dir() {
-            let expanded = PathValidator::expand_permission_path("~/projects", &settings);
-            assert_eq!(expanded, home.join("projects"));
-        }
+        let home = PathBuf::from("/fake/home");
+        let expanded = PathValidator::expand_permission_path("~/projects", &settings, Some(&home));
+        assert_eq!(expanded, home.join("projects"));
     }
 
     #[test]
     fn expand_permission_path_bare_tilde() {
         let settings = PathBuf::from("/fake/settings");
-        if let Some(home) = home_dir() {
-            let expanded = PathValidator::expand_permission_path("~", &settings);
-            assert_eq!(expanded, home);
-        }
+        let home = PathBuf::from("/fake/home");
+        let expanded = PathValidator::expand_permission_path("~", &settings, Some(&home));
+        assert_eq!(expanded, home);
+    }
+
+    #[test]
+    fn expand_permission_path_tilde_without_home_is_relative() {
+        let settings = PathBuf::from("/fake/settings");
+        let expanded = PathValidator::expand_permission_path("~/projects", &settings, None);
+        assert_eq!(expanded, settings.join("~/projects"));
     }
 
     #[test]
     fn expand_permission_path_relative() {
         let settings = PathBuf::from("/fake/settings");
-        let expanded = PathValidator::expand_permission_path("relative/path", &settings);
+        let expanded = PathValidator::expand_permission_path("relative/path", &settings, None);
         assert_eq!(expanded, settings.join("relative/path"));
     }
 
@@ -552,14 +545,14 @@ mod tests {
         } else {
             "/absolute/path"
         };
-        let expanded = PathValidator::expand_permission_path(abs_path, &settings);
+        let expanded = PathValidator::expand_permission_path(abs_path, &settings, None);
         assert_eq!(expanded, PathBuf::from(abs_path));
     }
 
     #[test]
     fn expand_permission_path_strips_quotes() {
         let settings = PathBuf::from("/fake/settings");
-        let expanded = PathValidator::expand_permission_path("\"relative/path\"", &settings);
+        let expanded = PathValidator::expand_permission_path("\"relative/path\"", &settings, None);
         assert_eq!(expanded, settings.join("relative/path"));
     }
 

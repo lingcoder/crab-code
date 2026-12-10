@@ -11,32 +11,15 @@ pub mod teams;
 
 pub use builtin::builtin_agents;
 pub use coordinator::{PermissionDecisionEvent, PermissionSyncManager};
-pub use crab_team::TeamMode;
 pub use definition::{AgentColor, AgentDefinition, AgentSource, ToolSet};
 pub use llm_compaction_client::LlmCompactionClient;
 pub use prompt::{build_system_prompt, build_system_prompt_with_memories};
 pub use runtime::{
     AgentRuntime, CompactNowResult, NotificationHookSink, QueryTaskResult, RuntimeInitConfig,
-    RuntimeInitMeta, TeamMemberSnapshot, TeamSnapshot,
+    RuntimeInitMeta, TeamMemberSnapshot, TeamSnapshot, build_hook_executor,
 };
 pub use session::{AgentSession, SessionConfig};
 pub use summarizer::{
     ConversationSummary, SummarizerConfig, SummaryItem, SummaryItemKind, summarize_conversation,
 };
 pub use teams::{AgentWorker, TeamRunner, WorkerConfig, WorkerResult};
-
-// Re-exports: allow tui to depend only on crab-agents instead of individual L2 crates.
-pub use crab_api::LlmBackend;
-pub use crab_api::openai;
-pub use crab_config::DefaultShell;
-pub use crab_engine::{EffortLevel, QueryConfig};
-pub use crab_hooks::{HookExecutor, HookTrigger};
-pub use crab_mcp::McpManager;
-pub use crab_session::{
-    COMPACT_HEURISTIC_USER_PREFIX, COMPACT_SUMMARY_ACK, COMPACT_SUMMARY_USER_PREFIX, Conversation,
-    CostAccumulator, FileHistory, SessionHistory, SessionMetadata, Snapshot, SnapshotError,
-};
-pub use crab_skills::{Skill, SkillRegistry, SkillTrigger};
-pub use crab_tools::executor::{PermissionHandler, ToolExecutor};
-pub use crab_tools::registry::ToolRegistry;
-pub use runtime::build_hook_executor;

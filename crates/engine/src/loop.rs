@@ -13,10 +13,11 @@ use crab_api::streaming::StreamingToolParser;
 use crab_api::types::{CacheBreakpoint, MessageRequest, StreamEvent};
 use crab_core::error::ApiErrorKind;
 use crab_core::event::{Event, NoticeKind, TOOL_ARG_INDEX_BASE};
+use crab_core::hook::HookTrigger;
 use crab_core::message::{ContentBlock, Message, Role};
 use crab_core::model::{ModelId, TokenUsage};
 use crab_core::tool::{ToolContext, ToolOutput};
-use crab_hooks::{HookAction, HookContext, HookExecutor, HookTrigger};
+use crab_hooks::{HookAction, HookContext, HookExecutor};
 use crab_session::{
     AutoCompactState, CompactionClient, CompactionConfig, CompactionMode, CompactionStrategy,
     ContextAction, ContextManager, Conversation, CostAccumulator, compact_with_config,
@@ -1086,7 +1087,7 @@ async fn try_upgrade_or_compact(
                         compact_state.record_failure();
                         tracing::warn!(error = %e, "compaction failed, falling back to truncation");
                         let budget = limit * 60 / 100;
-                        let removed = conversation.inner.truncate_to_budget(budget);
+                        let removed = conversation.truncate_to_budget(budget);
                         let _ = event_tx
                             .send(Event::CompactEnd {
                                 after_tokens: conversation.estimated_tokens(),
@@ -1195,7 +1196,7 @@ async fn force_compact(
         Err(e) => {
             tracing::warn!(error = %e, "PTL compaction failed, using raw truncation");
             let budget = conversation.context_window * 60 / 100;
-            let removed = conversation.inner.truncate_to_budget(budget);
+            let removed = conversation.truncate_to_budget(budget);
             let _ = event_tx
                 .send(Event::CompactEnd {
                     after_tokens: conversation.estimated_tokens(),
@@ -1268,15 +1269,15 @@ async fn run_compaction(
                 // Without an LLM client, snip is the best we can do for
                 // levels 1-4. Levels 2-4 need LLM calls for summarization.
                 let budget = conversation.context_window * 60 / 100;
-                conversation.inner.truncate_to_budget(budget);
+                conversation.truncate_to_budget(budget);
             }
             CompactionStrategy::Truncate => {
                 let budget = conversation.context_window * 50 / 100;
-                conversation.inner.truncate_to_budget(budget);
+                conversation.truncate_to_budget(budget);
             }
             CompactionStrategy::SlidingWindow { .. } => {
                 let budget = conversation.context_window * 60 / 100;
-                conversation.inner.truncate_to_budget(budget);
+                conversation.truncate_to_budget(budget);
             }
         }
 

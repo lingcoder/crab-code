@@ -13,8 +13,11 @@ serde.workspace = true
 serde_json.workspace = true
 crab-config.workspace = true
 crab-agents.workspace = true
+crab-api.workspace = true
 crab-commands.workspace = true
+crab-hooks.workspace = true
 crab-memory.workspace = true
+crab-session.workspace = true
 crab-tools.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
@@ -42,6 +45,7 @@ unicode-width.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+crab-team.workspace = true
 vt100.workspace = true
 
 [lints]

@@ -6,9 +6,10 @@
 use std::collections::HashSet;
 
 use crab_core::event::Event;
+use crab_core::hook::HookTrigger;
 use crab_core::message::{ContentBlock, Message, Role};
 use crab_core::tool::{ToolContext, ToolOutput};
-use crab_hooks::{HookAction, HookContext, HookExecutor, HookTrigger};
+use crab_hooks::{HookAction, HookContext, HookExecutor};
 use crab_tools::builtin::bash::BASH_TOOL_NAME;
 use crab_tools::builtin::plan_mode::EXIT_PLAN_MODE_TOOL_NAME;
 use crab_tools::executor::{StreamingOutput, ToolExecutor, apply_result_budget};

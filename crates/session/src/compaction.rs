@@ -408,7 +408,7 @@ fn snip_large_tool_results(conversation: &mut Conversation, config: &CompactionC
     let turn_count = conversation.turn_count();
     let preserve_turns = turn_count.saturating_sub(config.preserve_recent_turns);
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let mut snipped = Vec::with_capacity(messages.len());
     let mut current_turn = 0usize;
 
@@ -448,9 +448,9 @@ fn snip_large_tool_results(conversation: &mut Conversation, config: &CompactionC
         }
     }
 
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in snipped {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
 }
 
@@ -464,7 +464,7 @@ fn truncate_preserving_important(
         return;
     }
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let total = messages.len();
 
     // Determine which messages are in recent turns (protected)
@@ -561,9 +561,9 @@ fn truncate_preserving_important(
         }
     }
 
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in kept {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
 }
 
@@ -576,7 +576,7 @@ async fn summarize_large_tool_results(
     let turn_count = conversation.turn_count();
     let preserve_turns = turn_count.saturating_sub(config.preserve_recent_turns);
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let mut updated = Vec::with_capacity(messages.len());
     let mut current_turn = 0usize;
 
@@ -626,9 +626,9 @@ async fn summarize_large_tool_results(
         }
     }
 
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in updated {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
     Ok(())
 }
@@ -654,7 +654,7 @@ async fn summarize_old_messages_keeping(
         return Ok(()); // nothing old to summarize
     }
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let preserve_boundary = turn_count.saturating_sub(keep_recent);
 
     // Split messages into old (to summarize) and recent (to keep)
@@ -701,25 +701,25 @@ async fn summarize_old_messages_keeping(
         });
 
     // Rebuild conversation: important + summary + recent
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in important_msgs {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
     // Insert the summary as a synthetic user/assistant pair so the model has
     // context. The sentinel prefix lets the resume path collapse this back
     // into a boundary divider.
-    conversation.inner.push(Message::new(
+    conversation.push(Message::new(
         Role::User,
         vec![ContentBlock::text(format!(
             "{COMPACT_SUMMARY_USER_PREFIX}\n{summary}"
         ))],
     ));
-    conversation.inner.push(Message::new(
+    conversation.push(Message::new(
         Role::Assistant,
         vec![ContentBlock::text(COMPACT_SUMMARY_ACK.to_owned())],
     ));
     for msg in recent_msgs {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
 
     Ok(())
@@ -732,7 +732,7 @@ fn sliding_window(conversation: &mut Conversation, window_size: usize, config: &
         return; // nothing to drop
     }
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let keep_from_turn = turn_count - window_size;
 
     let mut kept = Vec::new();
@@ -749,9 +749,9 @@ fn sliding_window(conversation: &mut Conversation, window_size: usize, config: &
         }
     }
 
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in kept {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
 }
 
@@ -769,7 +769,7 @@ async fn extract_session_memory(
         return Ok(());
     }
 
-    let messages = conversation.inner.messages().to_vec();
+    let messages = conversation.messages().to_vec();
     let summarize_from = turn_count.saturating_sub(recent_turns);
 
     let mut to_summarize = Vec::new();
@@ -825,9 +825,9 @@ async fn extract_session_memory(
         rebuilt.push(ack);
     }
 
-    conversation.inner.clear();
+    conversation.clear_messages();
     for msg in rebuilt {
-        conversation.inner.push(msg);
+        conversation.push(msg);
     }
 
     Ok(())
@@ -1584,7 +1584,7 @@ mod tests {
         // 6 original + 2 injected (note + ack) = 8
         assert_eq!(conv.len(), before + 2);
         // First message should be the session memory note (injected before first user)
-        let first_text = conv.inner.messages()[0].text();
+        let first_text = conv.messages()[0].text();
         assert!(first_text.contains("[Session memory"));
     }
 

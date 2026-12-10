@@ -6,6 +6,7 @@ pub mod loader;
 pub mod merge;
 pub mod model_alias;
 pub mod permission_mode;
+pub mod permissions;
 pub mod plugin_loader;
 pub mod runtime;
 pub mod validation;
@@ -13,10 +14,6 @@ pub mod writer;
 
 pub use config::{
     Config, ConfigLayer, DefaultShell, EnabledPluginValue, GitContextConfig, PermissionsConfig,
-};
-pub use crab_core::permission::stored::{
-    AuditEntry, AuditSource, PermissionRuleSet, PermissionStore, RuleScope, RuleVerdict,
-    StoredPermissionRule, load_permission_store, save_permission_store,
 };
 pub use loader::{CliFlags, ResolveContext, overlay_config, resolve};
 pub use merge::{dedup_preserving_order, merge_toml_values};

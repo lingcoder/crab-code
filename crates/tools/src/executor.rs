@@ -423,7 +423,7 @@ async fn resolve_permission_gate(
                     ..crab_hooks::HookContext::default()
                 };
                 match hooks
-                    .run(crab_hooks::HookTrigger::PermissionRequest, &hook_ctx)
+                    .run(crab_core::hook::HookTrigger::PermissionRequest, &hook_ctx)
                     .await
                 {
                     Ok(hr) if hr.action == crab_hooks::HookAction::Deny => {

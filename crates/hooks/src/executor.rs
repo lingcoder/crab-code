@@ -10,11 +10,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crab_core::hook::HookTrigger;
 use serde::{Deserialize, Serialize};
 
 // ─── Types ──────────────────────────────────────────────────────────────
-
-pub use crab_core::hook::HookTrigger;
 
 /// Default per-hook timeout in seconds, matching the CC hooks protocol.
 pub const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 600;

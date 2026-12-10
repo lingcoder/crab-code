@@ -234,7 +234,7 @@ impl AgentSession {
             effort: session_config
                 .effort
                 .as_deref()
-                .and_then(|e| e.parse::<crab_engine::EffortLevel>().ok()),
+                .and_then(|e| e.parse::<crab_config::effort::EffortLevel>().ok()),
             fallback_model: session_config.fallback_model.map(ModelId::from),
             max_budget_usd: session_config.max_budget_usd,
             plan_model: None,
@@ -393,7 +393,7 @@ impl AgentSession {
             transcript_path: None,
         };
         match hooks
-            .run(crab_hooks::HookTrigger::UserPromptSubmit, &hook_ctx)
+            .run(crab_core::hook::HookTrigger::UserPromptSubmit, &hook_ctx)
             .await
         {
             Ok(hr) if hr.action == crab_hooks::HookAction::Deny => {
@@ -468,7 +468,7 @@ impl AgentSession {
         let summary_text = summary.to_compact_text();
         self.conversation.clear();
         if !summary_text.is_empty() {
-            let prefix = crate::COMPACT_HEURISTIC_USER_PREFIX;
+            let prefix = crab_session::COMPACT_HEURISTIC_USER_PREFIX;
             self.conversation
                 .push_user(format!("{prefix}\n\n{summary_text}"));
         }
@@ -996,7 +996,8 @@ mod tests {
         // An accepting hook whose stdout is plain text falls back to
         // exit-code semantics (0 = Allow, message=None). The helper
         // returns Ok(None) so no additional context is injected.
-        use crab_hooks::{HookDef, HookExecutor, HookTrigger};
+        use crab_core::hook::HookTrigger;
+        use crab_hooks::{HookDef, HookExecutor};
         let config = base_config("accept-hook");
         let mut session = AgentSession::new(config, test_backend(), ToolRegistry::new());
         let hook = HookDef {

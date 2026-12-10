@@ -29,7 +29,7 @@ use crab_engine::{QueryConfig, query_loop};
 fn fire_subagent_hook(
     hook_executor: Option<&Arc<crab_hooks::HookExecutor>>,
     worker_id: &str,
-    trigger: crab_hooks::HookTrigger,
+    trigger: crab_core::hook::HookTrigger,
 ) {
     let Some(hooks) = hook_executor.cloned() else {
         return;
@@ -49,7 +49,7 @@ fn fire_subagent_hook(
 pub(crate) fn fire_task_hook(
     hook_executor: Option<&Arc<crab_hooks::HookExecutor>>,
     task_id: &str,
-    trigger: crab_hooks::HookTrigger,
+    trigger: crab_core::hook::HookTrigger,
 ) {
     let Some(hooks) = hook_executor.cloned() else {
         return;
@@ -174,7 +174,7 @@ impl AgentWorker {
         fire_subagent_hook(
             self.loop_config.hook_executor.as_ref(),
             &worker_id,
-            crab_hooks::HookTrigger::SubagentStart,
+            crab_core::hook::HookTrigger::SubagentStart,
         );
 
         conversation.push(Message::user(&task_prompt));
@@ -248,12 +248,12 @@ impl AgentWorker {
         fire_subagent_hook(
             self.loop_config.hook_executor.as_ref(),
             &worker_id,
-            crab_hooks::HookTrigger::SubagentStop,
+            crab_core::hook::HookTrigger::SubagentStop,
         );
         fire_task_hook(
             self.loop_config.hook_executor.as_ref(),
             &worker_id,
-            crab_hooks::HookTrigger::TaskCompleted,
+            crab_core::hook::HookTrigger::TaskCompleted,
         );
 
         WorkerResult {

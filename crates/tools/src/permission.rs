@@ -248,7 +248,8 @@ fn check_read_confinement(input: &serde_json::Value, working_dir: &Path) -> Perm
     };
 
     let validator = PathValidator::new(working_dir);
-    let expanded = PathValidator::expand_permission_path(path_str, working_dir);
+    let home = crab_utils::path::home_dir();
+    let expanded = PathValidator::expand_permission_path(path_str, working_dir, home.as_deref());
     match validator.is_path_allowed(&expanded) {
         PathPermission::Allowed => PermissionDecision::Allow,
         PathPermission::OutsideWorkDir => PermissionDecision::AskUser(format!(

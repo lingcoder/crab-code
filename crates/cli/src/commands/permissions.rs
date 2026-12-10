@@ -3,7 +3,7 @@
 
 use clap::Subcommand;
 
-use crab_core::permission::stored::{
+use crab_config::permissions::{
     AuditEntry, AuditSource, PermissionRuleSet, RuleVerdict, load_permission_store,
 };
 
@@ -91,7 +91,7 @@ fn run_audit(limit: usize, project: bool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crab_core::permission::stored::{AuditEntry, PermissionStore, save_permission_store};
+    use crab_config::permissions::{AuditEntry, PermissionStore, save_permission_store};
 
     #[test]
     fn run_audit_with_empty_store_is_ok() {

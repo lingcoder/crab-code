@@ -30,7 +30,7 @@ pub enum RuleVerdict {
 /// A single stored permission rule — records a user's decision about a tool.
 ///
 /// Named `StoredPermissionRule` (not `PermissionRule`) to disambiguate from
-/// `crate::permission::PermissionRule` which is a runtime rule-matching type.
+/// `crab_core::permission::PermissionRule` which is a runtime rule-matching type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredPermissionRule {
     /// Tool name or glob pattern (e.g. `"bash"`, `"mcp__*"`).
@@ -202,9 +202,10 @@ impl PermissionRuleSet {
             return Some(rule);
         }
         // Glob match
-        self.rules
-            .iter()
-            .find(|r| r.tool_pattern.contains('*') && super::glob_match(&r.tool_pattern, tool_name))
+        self.rules.iter().find(|r| {
+            r.tool_pattern.contains('*')
+                && crab_core::permission::glob_match(&r.tool_pattern, tool_name)
+        })
     }
 
     // ── Audit log ─────────────────────────────────────────────────────
@@ -243,7 +244,7 @@ impl PermissionRuleSet {
 
     /// Load permanent rules (and audit log) from disk.
     /// Missing file is treated as empty. Session rules are not affected.
-    pub fn load(&mut self) -> crate::Result<()> {
+    pub fn load(&mut self) -> crab_core::Result<()> {
         let store = load_permission_store(&self.store_path)?;
         // Merge loaded permanent rules, keeping existing session rules
         let session_rules: Vec<StoredPermissionRule> = self
@@ -259,7 +260,7 @@ impl PermissionRuleSet {
 
     /// Save permanent rules and audit log to disk.
     /// Session-scoped rules are excluded from the persisted file.
-    pub fn save(&self) -> crate::Result<()> {
+    pub fn save(&self) -> crab_core::Result<()> {
         let store = PermissionStore {
             rules: self
                 .rules
@@ -284,12 +285,13 @@ impl PermissionRuleSet {
 
 /// Load a `PermissionStore` from a JSON file.
 /// Returns `Ok(default)` if the file does not exist.
-pub fn load_permission_store(path: &Path) -> crate::Result<PermissionStore> {
+pub fn load_permission_store(path: &Path) -> crab_core::Result<PermissionStore> {
     match std::fs::read_to_string(path) {
-        Ok(content) => serde_json::from_str(&content)
-            .map_err(|e| crate::Error::Config(format!("failed to parse {}: {e}", path.display()))),
+        Ok(content) => serde_json::from_str(&content).map_err(|e| {
+            crab_core::Error::Config(format!("failed to parse {}: {e}", path.display()))
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PermissionStore::default()),
-        Err(e) => Err(crate::Error::Config(format!(
+        Err(e) => Err(crab_core::Error::Config(format!(
             "failed to read {}: {e}",
             path.display()
         ))),
@@ -297,16 +299,16 @@ pub fn load_permission_store(path: &Path) -> crate::Result<PermissionStore> {
 }
 
 /// Save a `PermissionStore` to a JSON file, creating parent directories.
-pub fn save_permission_store(path: &Path, store: &PermissionStore) -> crate::Result<()> {
+pub fn save_permission_store(path: &Path, store: &PermissionStore) -> crab_core::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
-            crate::Error::Config(format!("failed to create {}: {e}", parent.display()))
+            crab_core::Error::Config(format!("failed to create {}: {e}", parent.display()))
         })?;
     }
     let json = serde_json::to_string_pretty(store)
-        .map_err(|e| crate::Error::Config(format!("failed to serialize permissions: {e}")))?;
+        .map_err(|e| crab_core::Error::Config(format!("failed to serialize permissions: {e}")))?;
     std::fs::write(path, json)
-        .map_err(|e| crate::Error::Config(format!("failed to write {}: {e}", path.display())))
+        .map_err(|e| crab_core::Error::Config(format!("failed to write {}: {e}", path.display())))
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
