@@ -1232,8 +1232,7 @@ impl App {
                 let removed = self.active_tools.remove(&id);
                 let tool_name = removed
                     .as_ref()
-                    .map(|info| info.name.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|info| info.name.clone());
                 let tool_input = removed.map(|info| info.input);
                 self.spinner.clear_override();
                 let tool_ref = self

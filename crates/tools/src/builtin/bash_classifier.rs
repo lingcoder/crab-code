@@ -487,10 +487,7 @@ fn is_dangerous_pattern(command: &str) -> bool {
         }
     }
     // Fork bomb detection.
-    if normalized.contains("(){") && normalized.contains(":|:") {
-        return true;
-    }
-    false
+    normalized.contains("(){") && normalized.contains(":|:")
 }
 
 /// Classify a git command by its sub-command.

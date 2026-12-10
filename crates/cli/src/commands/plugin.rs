@@ -101,8 +101,7 @@ fn run_list() -> anyhow::Result<()> {
             .manifest
             .as_ref()
             .and_then(|m| m.version.as_deref())
-            .map(|v| format!(" v{v}"))
-            .unwrap_or_default();
+            .map_or_default(|v| format!(" v{v}"));
         eprintln!("  {}{version} — {}", plugin.name, parts.join(", "));
     }
     if cc_count > 0 {

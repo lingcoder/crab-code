@@ -209,7 +209,7 @@ pub fn collect_nested_agents_md(
             for md in read_dir_agents_md(dir) {
                 let path = dir.join("AGENTS.md");
                 if loaded_paths.insert(path) {
-                    results.push(md.clone());
+                    results.push(md);
                 }
             }
 

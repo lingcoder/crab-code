@@ -314,9 +314,9 @@ impl InputBox {
         let mut out = String::new();
         let s = start_col.min(self.lines[start_row].len());
         out.push_str(&self.lines[start_row][s..]);
-        for row in (start_row + 1)..end_row.min(self.lines.len()) {
+        for line in self.lines.iter().take(end_row).skip(start_row + 1) {
             out.push('\n');
-            out.push_str(&self.lines[row]);
+            out.push_str(line);
         }
         if end_row < self.lines.len() {
             out.push('\n');

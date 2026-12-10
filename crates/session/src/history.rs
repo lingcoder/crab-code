@@ -299,8 +299,7 @@ impl SessionHistory {
     pub fn load_grants(&self, session_id: &str) -> crab_core::Result<Vec<String>> {
         Ok(self
             .read_session_file(session_id)?
-            .map(|f| f.grants)
-            .unwrap_or_default())
+            .map_or_default(|f| f.grants))
     }
 
     /// List all saved session IDs (sorted by name).

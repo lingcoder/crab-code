@@ -352,13 +352,12 @@ impl AgentRuntime {
             .as_ref()
             .zip(session_history.as_ref())
             .and_then(|(resume_id, history)| history.load_for_resume(resume_id).ok().flatten())
-            .map(|(messages, grants)| {
+            .map_or_default(|(messages, grants)| {
                 for msg in crab_session::sanitize_for_resume(messages) {
                     conversation.push(msg);
                 }
                 grants
-            })
-            .unwrap_or_default();
+            });
 
         // Seed the cost accumulator from the resumed session so the cost/token
         // display continues from where it left off instead of restarting at 0.
@@ -368,8 +367,7 @@ impl AgentRuntime {
             .as_ref()
             .zip(session_history.as_ref())
             .and_then(|(resume_id, history)| history.load_cost(resume_id))
-            .map(|summary| CostAccumulator::from_summary(&summary))
-            .unwrap_or_default();
+            .map_or_default(|summary| CostAccumulator::from_summary(&summary));
 
         // Build a session-scoped FileHistory so Edit/Write tools can snapshot
         // pre-edit file contents, and `/rewind` can restore them. The base
@@ -759,8 +757,7 @@ impl AgentRuntime {
         let tasks = self
             .task_list
             .lock()
-            .map(|list| list.list().into_iter().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|list| list.list().into_iter().cloned().collect());
         TeamSnapshot {
             tasks,
             members: self
@@ -1046,11 +1043,7 @@ impl AgentRuntime {
                 }
                 g.to_vec()
             }
-            None => self
-                .session_grants
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_default(),
+            None => self.session_grants.lock().map_or_default(|g| g.clone()),
         };
         if let Err(e) = history.save_with_metadata(
             session_id,

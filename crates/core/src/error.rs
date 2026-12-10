@@ -55,7 +55,7 @@ pub enum Error {
 
     /// Structured API failure carrying the originating HTTP status, a coarse
     /// `kind` for retry decisions, and an optional server-provided retry delay.
-    #[error("API error{}: {message}", .status.map(|s| format!(" (status {s})")).unwrap_or_default())]
+    #[error("API error{}: {message}", .status.map_or_default(|s| format!(" (status {s})")))]
     Api {
         status: Option<u16>,
         kind: ApiErrorKind,
