@@ -1,9 +1,8 @@
 //! AWS `SigV4` signing for Bedrock Runtime API.
 //!
-//! Implements `AuthProvider` for AWS Bedrock. Credentials are resolved from the
-//! standard AWS chain (env vars; instance profiles are handled by the STS
-//! providers in [`crate::aws_iam`]). The actual request signing uses the shared
-//! [`crate::sigv4`] implementation.
+//! Implements `AuthProvider` for AWS Bedrock. Credentials are read from the
+//! standard AWS environment variables. The actual request signing uses the
+//! shared [`crate::sigv4`] implementation.
 
 #![cfg(feature = "bedrock")]
 

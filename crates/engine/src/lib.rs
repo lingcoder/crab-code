@@ -29,15 +29,12 @@ pub mod effort;
 pub mod query_loop;
 pub mod stop_hooks;
 pub mod streaming;
-pub mod telemetry;
-pub mod token_budget;
 pub mod tool_orchestration;
 
 pub use effort::{EffortLevel, ThinkingMode};
 pub use query_loop::query_loop;
 pub use stop_hooks::{StopConditions, StopReason};
 pub use streaming::StreamingToolExecutor;
-pub use token_budget::{BudgetDecision, TokenBudget};
 pub use tool_orchestration::{
     ToolCallRef, execute_tool_calls, partition_tool_calls, tool_results_message,
 };

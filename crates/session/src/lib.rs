@@ -6,16 +6,10 @@ pub mod cost;
 pub mod file_history;
 pub mod history;
 pub mod input_expand;
-pub mod llm_compaction_client;
-pub mod memory;
 pub mod memory_extract;
 pub mod micro_compact;
-pub mod migration;
 pub mod resume;
 pub mod resume_sanitize;
-pub mod snip_compact;
-pub mod telemetry;
-pub mod template;
 
 pub use auto_compact::{AutoCompactConfig, AutoCompactState, CompactTrigger, should_auto_compact};
 pub use compaction::{
@@ -35,12 +29,4 @@ pub use history::{
     SessionPersister, SessionStats,
 };
 pub use input_expand::expand_at_mentions;
-pub use llm_compaction_client::NullCompactionClient;
-pub use memory::{IndexEntry, MemoryFile, MemoryIndex, MemoryStore};
 pub use resume_sanitize::sanitize_for_resume;
-pub use snip_compact::SnipConfig;
-pub use telemetry::logs::SessionRecorder;
-pub use template::{
-    SessionKind, SessionSummary, SessionTemplate, builtin_templates, find_template,
-    find_template_by_name, quick_resume_list,
-};

@@ -481,7 +481,6 @@ pub async fn run(cli: &Cli, resume_session_id: Option<String>) -> anyhow::Result
         plugin_dirs: cli.plugin_dir.clone(),
         disable_skills: cli.disable_slash_commands,
         beta_headers: cli.betas.clone(),
-        ide_connect: cli.ide,
         coordinator_mode,
         team_mode,
         default_shell: settings.default_shell_kind().as_str().to_string(),

@@ -1,4 +1,3 @@
-pub mod stdio;
 pub mod ws;
 
 #[allow(clippy::module_inception)]

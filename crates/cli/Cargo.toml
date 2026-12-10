@@ -24,7 +24,6 @@ crab-agents.workspace = true
 crab-commands.workspace = true
 crab-plugin.workspace = true
 crab-skills.workspace = true
-crab-telemetry.workspace = true
 crab-acp.workspace = true
 crab-tui = { workspace = true, optional = true }
 clap.workspace = true
@@ -50,7 +49,6 @@ full = [
     "tui",
     "crab-api/bedrock",
     "crab-api/vertex",
-    "crab-agents/mem-ranker",
 ]
 
 [lints]

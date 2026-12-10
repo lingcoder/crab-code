@@ -391,7 +391,7 @@ pub struct ToolContextExt {
     pub tool_descriptions: Vec<String>,
     /// Recent conversation summary for `BriefTool`.
     pub conversation_summary: Option<String>,
-    /// Names of connected MCP servers for `McpAuth`/`McpResource`.
+    /// Names of connected MCP servers for `McpResource`.
     pub mcp_server_names: Vec<String>,
     /// Snapshot a file before editing. Called by Edit/Write tools with the
     /// absolute path and current file contents; `None` disables tracking.

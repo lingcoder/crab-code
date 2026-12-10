@@ -54,7 +54,6 @@ mod tests {
             plugin_dirs: Vec::new(),
             disable_skills: false,
             beta_headers: Vec::new(),
-            ide_connect: false,
             coordinator_mode,
             team_mode: crab_team::TeamMode::LeaderWorker,
             default_shell: "bash".into(),

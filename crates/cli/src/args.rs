@@ -242,10 +242,6 @@ pub struct Cli {
     #[arg(long, num_args = 1..)]
     pub betas: Vec<String>,
 
-    /// Connect to IDE extension automatically.
-    #[arg(long)]
-    pub ide: bool,
-
     /// Control which settings sources to load (comma-separated: user,project,local).
     /// Default: all sources. Example: --setting-sources user,project
     #[arg(long = "setting-sources")]
@@ -1071,18 +1067,6 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cli.betas, vec!["prompt-caching", "computer-use"]);
-    }
-
-    #[test]
-    fn cli_parses_ide() {
-        let cli = Cli::try_parse_from(["crab", "--ide"]).unwrap();
-        assert!(cli.ide);
-    }
-
-    #[test]
-    fn cli_ide_defaults_to_false() {
-        let cli = Cli::try_parse_from(["crab", "hello"]).unwrap();
-        assert!(!cli.ide);
     }
 
     // ─── --setting-sources CLI flag tests ───

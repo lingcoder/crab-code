@@ -1,11 +1,6 @@
-//! Heuristic risk classification — [`RiskLevel`], [`AutoModeClassifier`],
-//! and the [`auto_mode_decision`] helper that turns a classification
-//! plus a policy into a [`PermissionDecision`].
+//! Heuristic risk classification — [`RiskLevel`] and [`AutoModeClassifier`].
 
 use serde::{Deserialize, Serialize};
-
-use super::decision::PermissionDecision;
-use super::policy::PermissionPolicy;
 
 /// Risk level for a tool invocation, used by auto-mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,47 +135,8 @@ fn path_is_within(path: &str, base: &std::path::Path) -> bool {
     resolved_components.starts_with(base_components.as_slice())
 }
 
-/// Make a permission decision using auto-mode classification.
-///
-/// - Safe → Allow
-/// - Risky → `AskUser`
-/// - Dangerous → Deny
-pub fn auto_mode_decision(
-    policy: &PermissionPolicy,
-    tool_name: &str,
-    is_read_only: bool,
-    input: &serde_json::Value,
-    working_dir: &std::path::Path,
-) -> PermissionDecision {
-    // SECURITY BOUNDARY: deny is checked first. Auto-mode does not lower
-    // the deny-first invariant — a user-supplied deny rule still wins over
-    // every classifier verdict and every allow entry.
-    if policy.is_denied_by_filter(tool_name, input) {
-        return PermissionDecision::Deny(format!("tool '{tool_name}' is denied by policy"));
-    }
-
-    // Whitelist still applies
-    if !policy.allowed_tools.is_empty() && !policy.is_allowed_by_whitelist(tool_name, input) {
-        return PermissionDecision::Deny(format!(
-            "tool '{tool_name}' is not in the allowed tools list"
-        ));
-    }
-
-    let risk = AutoModeClassifier::classify(tool_name, is_read_only, input, working_dir);
-    match risk {
-        RiskLevel::Safe => PermissionDecision::Allow,
-        RiskLevel::Risky => {
-            PermissionDecision::AskUser(format!("Auto-mode: '{tool_name}' classified as risky"))
-        }
-        RiskLevel::Dangerous => PermissionDecision::Deny(format!(
-            "Auto-mode: '{tool_name}' classified as dangerous and blocked"
-        )),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::mode::PermissionMode;
     use super::*;
     use std::path::Path;
 
@@ -266,74 +222,6 @@ mod tests {
             AutoModeClassifier::classify("some_new_tool", false, &input, wd()),
             RiskLevel::Risky
         );
-    }
-
-    #[test]
-    fn decision_safe_allows() {
-        let policy = PermissionPolicy::default();
-        let input = serde_json::json!({});
-        assert_eq!(
-            auto_mode_decision(&policy, "read", true, &input, wd()),
-            PermissionDecision::Allow
-        );
-    }
-
-    #[test]
-    fn decision_workdir_write_allows() {
-        let policy = PermissionPolicy::default();
-        let input = serde_json::json!({"file_path": "/home/user/project/a.txt"});
-        assert_eq!(
-            auto_mode_decision(&policy, "write", false, &input, wd()),
-            PermissionDecision::Allow
-        );
-    }
-
-    #[test]
-    fn decision_outside_write_asks() {
-        let policy = PermissionPolicy::default();
-        let input = serde_json::json!({"file_path": "/etc/hosts"});
-        assert!(matches!(
-            auto_mode_decision(&policy, "write", false, &input, wd()),
-            PermissionDecision::AskUser(_)
-        ));
-    }
-
-    #[test]
-    fn decision_dangerous_denies() {
-        let policy = PermissionPolicy::default();
-        let input = serde_json::json!({"command": "rm -rf /"});
-        assert!(matches!(
-            auto_mode_decision(&policy, "bash", false, &input, wd()),
-            PermissionDecision::Deny(_)
-        ));
-    }
-
-    #[test]
-    fn decision_respects_denied_list() {
-        let policy = PermissionPolicy {
-            mode: PermissionMode::Default,
-            allowed_tools: vec![],
-            denied_tools: vec!["read".into()],
-        };
-        let input = serde_json::json!({});
-        assert!(matches!(
-            auto_mode_decision(&policy, "read", true, &input, wd()),
-            PermissionDecision::Deny(_)
-        ));
-    }
-
-    #[test]
-    fn decision_respects_whitelist() {
-        let policy = PermissionPolicy {
-            mode: PermissionMode::Default,
-            allowed_tools: vec!["read".into()],
-            denied_tools: vec![],
-        };
-        let input = serde_json::json!({"file_path": "/home/user/project/a"});
-        assert!(matches!(
-            auto_mode_decision(&policy, "write", false, &input, wd()),
-            PermissionDecision::Deny(_)
-        ));
     }
 
     #[test]

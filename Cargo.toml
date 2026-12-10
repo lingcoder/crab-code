@@ -31,21 +31,13 @@ owo-colors = "4"
 
 # ─── HTTP ───
 reqwest = { version = "0.13", features = ["json", "stream", "form", "multipart"] }
-mime_guess = "2"
 eventsource-stream = "0.2"
 httpdate = "1"
-either = "1"
 
 # ─── TUI ───
 ratatui = { version = "0.30", features = ["serde", "scrolling-regions", "unstable-backend-writer"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
-tui-textarea = "0.7"
-tachyonfx = "0.25"
-tui-markdown = "0.3"
 arboard = { version = "3", default-features = false }
-tui-logger = "0.18"
-color-eyre = "0.6"
-supports-hyperlinks = "3"
 
 # ─── Error Handling ───
 thiserror = "2"
@@ -78,14 +70,10 @@ libc = "0.2"
 
 # ─── Auth ───
 keyring = "4"
-oauth2 = "5"
 
 # ─── WebSocket / MCP ───
 tokio-tungstenite = "0.30"
 rmcp = { version = "3", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
-
-# ─── WASM Plugin ───
-wasmtime = "50"
 
 # ─── Process ───
 portable-pty = "0.9"
@@ -94,7 +82,6 @@ portable-pty = "0.9"
 base64 = "0.23"
 sha2 = "0.11"
 hmac = "0.13"
-rand = "0.10"
 
 # ─── PDF ───
 pdf_oxide = "0.3"
@@ -128,30 +115,14 @@ aws-smithy-types = "1"
 bytes = "1"
 # Agent Client Protocol (Zed) — editor ↔ agent standard, official Rust SDK
 agent-client-protocol = "3"
-async-trait = "0.1"
-webbrowser = "1"
 urlencoding = "2"
-infer = "0.22"
-shellexpand = "3"
-axum = { version = "0.8", features = ["ws"] }
 croner = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # Linux-only process sandbox
 landlock = "0.4"
-# Windows Job Object sandbox (target-gated in crab-sandbox)
-windows-sys = { version = "^0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-    "Win32_System_SystemInformation",
-] }
-xcap = "0.9"
-enigo = "0.6"
 
 # ─── Testing ───
 tempfile = "3"
-wat = "1"
 vt100 = "0.18"
 
 # ─── Internal Crates ───
@@ -162,7 +133,6 @@ crab-auth = { path = "crates/auth" }
 crab-api = { path = "crates/api" }
 crab-mcp = { path = "crates/mcp" }
 crab-acp = { path = "crates/acp" }
-crab-ide = { path = "crates/ide" }
 crab-fs = { path = "crates/fs" }
 crab-tools = { path = "crates/tools" }
 crab-session = { path = "crates/session" }
@@ -171,10 +141,8 @@ crab-tui = { path = "crates/tui" }
 crab-plugin = { path = "crates/plugin" }
 crab-skills = { path = "crates/skills" }
 crab-memory = { path = "crates/memory" }
-crab-telemetry = { path = "crates/telemetry" }
 crab-hooks = { path = "crates/hooks" }
 crab-engine = { path = "crates/engine" }
-crab-remote = { path = "crates/remote" }
 crab-sandbox = { path = "crates/sandbox" }
 crab-cron = { path = "crates/cron" }
 crab-team = { path = "crates/team" }

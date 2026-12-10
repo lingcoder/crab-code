@@ -15,7 +15,6 @@ const STATE_FILE: &str = "state.json";
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GlobalState {
-    pub schema_version: u32,
     /// Per-project trust records keyed by canonical project path.
     pub project_trust: HashMap<String, ProjectTrust>,
     /// Version string of the last release whose changelog the user saw. When
@@ -193,7 +192,6 @@ mod tests {
     #[test]
     fn default_state() {
         let state = GlobalState::default();
-        assert_eq!(state.schema_version, 0);
         assert!(state.project_trust.is_empty());
         assert!(state.last_welcome_version.is_none());
     }
@@ -213,12 +211,6 @@ mod tests {
         let json = serde_json::to_string(&state).unwrap();
         let restored: GlobalState = serde_json::from_str(&json).unwrap();
         assert_eq!(state, restored);
-    }
-
-    #[test]
-    fn load_missing_file_returns_default() {
-        let state = load();
-        assert_eq!(state.schema_version, 0);
     }
 
     #[test]

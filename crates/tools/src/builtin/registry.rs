@@ -8,9 +8,9 @@ use std::sync::Arc;
 use crate::registry::ToolRegistry;
 
 use super::{
-    agent, ask_user, bash, brief, config_tool, cron, edit, glob, grep, lsp, mcp_auth, mcp_resource,
-    notebook, plan_mode, read, send_message, send_user_file, sleep, snip, task, todo_write,
-    tool_search, verify_plan, web_fetch, web_search, worktree, write,
+    agent, ask_user, bash, brief, config_tool, cron, edit, glob, grep, lsp, mcp_resource, notebook,
+    plan_mode, read, send_message, send_user_file, sleep, snip, task, todo_write, tool_search,
+    verify_plan, web_fetch, web_search, worktree, write,
 };
 
 #[cfg(target_os = "windows")]
@@ -84,7 +84,6 @@ pub fn register_all_builtins(
     registry.register(Arc::new(verify_plan::VerifyPlanExecutionTool));
     registry.register(Arc::new(mcp_resource::ListMcpResourcesTool));
     registry.register(Arc::new(mcp_resource::ReadMcpResourceTool));
-    registry.register(Arc::new(mcp_auth::McpAuthTool));
 
     registry.register(Arc::new(send_user_file::SendUserFileTool));
 
@@ -149,7 +148,6 @@ mod tests {
         assert!(registry.get("VerifyPlanExecution").is_some());
         assert!(registry.get("ListMcpResources").is_some());
         assert!(registry.get("ReadMcpResource").is_some());
-        assert!(registry.get("McpAuth").is_some());
 
         assert!(registry.get("SendUserFile").is_some());
     }
@@ -161,7 +159,7 @@ mod tests {
         let ps_enabled = cfg!(windows)
             && std::env::var("CRAB_USE_POWERSHELL_TOOL")
                 .is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false" | "no" | "off"));
-        let expected = if ps_enabled { 40 } else { 39 };
+        let expected = if ps_enabled { 39 } else { 38 };
         assert_eq!(registry.len(), expected);
     }
 
@@ -173,7 +171,7 @@ mod tests {
         let ps_enabled = cfg!(windows)
             && std::env::var("CRAB_USE_POWERSHELL_TOOL")
                 .is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "false" | "no" | "off"));
-        let expected = if ps_enabled { 40 } else { 39 };
+        let expected = if ps_enabled { 39 } else { 38 };
         assert_eq!(schemas.len(), expected);
         for schema in &schemas {
             assert!(schema.get("name").is_some());

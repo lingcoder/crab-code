@@ -7,7 +7,6 @@ repository.workspace = true
 description = "Unified scheduling — one-shot / interval / cron — for crab subsystems"
 
 [dependencies]
-crab-core.workspace = true
 # serde (Job / JobHandle ids, persisted state)
 serde.workspace = true
 serde_json.workspace = true

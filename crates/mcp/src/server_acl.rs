@@ -11,9 +11,6 @@
 //! - `core::permission::*` — tool-execution permission system (can this
 //!   bash command run? does the user trust this path?). That applies to
 //!   all tools regardless of origin.
-//! - The future `crab-remote::server::permission_relay` module (not built
-//!   yet) — remote permission relay over Telegram / iMessage / Discord,
-//!   where the user approves or denies via an external chat message.
 //!
 //! This module is about **MCP server exposure**: "server `github` should
 //! only expose `get_*` tools, never `delete_*`".
