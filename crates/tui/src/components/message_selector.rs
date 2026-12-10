@@ -3,7 +3,7 @@
 //! A minimal modal list over the conversation: arrow keys move the selection,
 //! `y`/Enter copies the chosen message via `AppEvent::MessageCopy`, Esc closes.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -110,7 +110,7 @@ impl Overlay for MessageSelectorOverlay {
     fn handle_key(&mut self, key: KeyEvent) -> OverlayAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.move_up();
                 OverlayAction::Consumed
             }

@@ -22,6 +22,8 @@ pub struct InputBox {
     saved_input: Option<String>,
     /// Undo stack: `(lines, cursor_row, cursor_col)`.
     undo_stack: Vec<(Vec<String>, usize, usize)>,
+    /// Redo stack: states popped by `undo`, cleared by any new edit.
+    redo_stack: Vec<(Vec<String>, usize, usize)>,
 }
 
 impl InputBox {
@@ -35,6 +37,7 @@ impl InputBox {
             history_index: None,
             saved_input: None,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
         }
     }
 
@@ -65,29 +68,56 @@ impl InputBox {
     /// Submit the current input: return the text, push to history, and clear.
     pub fn submit(&mut self) -> String {
         let text = self.text();
-        if !text.trim().is_empty() {
-            self.history.push(text.clone());
-        }
+        self.push_history(text.clone());
         self.clear();
         text
     }
 
-    /// Save current state to the undo stack.
+    /// Record a line submitted outside the box (e.g. from the command
+    /// palette) so Up-arrow recalls it.
+    pub fn push_history(&mut self, text: String) {
+        if !text.trim().is_empty() {
+            self.history.push(text);
+        }
+    }
+
+    /// Save current state to the undo stack. A new edit invalidates redo.
     fn save_undo(&mut self) {
+        self.push_undo();
+        self.redo_stack.clear();
+    }
+
+    fn push_undo(&mut self) {
         // Limit undo stack to 50 entries
         if self.undo_stack.len() >= 50 {
             self.undo_stack.remove(0);
         }
-        self.undo_stack
-            .push((self.lines.clone(), self.cursor_row, self.cursor_col));
+        self.undo_stack.push(self.snapshot());
+    }
+
+    fn snapshot(&self) -> (Vec<String>, usize, usize) {
+        (self.lines.clone(), self.cursor_row, self.cursor_col)
+    }
+
+    fn restore(&mut self, (lines, row, col): (Vec<String>, usize, usize)) {
+        self.lines = lines;
+        self.cursor_row = row;
+        self.cursor_col = col;
     }
 
     /// Undo the last edit.
     pub fn undo(&mut self) {
-        if let Some((lines, row, col)) = self.undo_stack.pop() {
-            self.lines = lines;
-            self.cursor_row = row;
-            self.cursor_col = col;
+        if let Some(state) = self.undo_stack.pop() {
+            self.redo_stack.push(self.snapshot());
+            self.restore(state);
+        }
+    }
+
+    /// Re-apply the last edit reverted by `undo`.
+    pub fn redo(&mut self) {
+        if let Some(state) = self.redo_stack.pop() {
+            self.push_undo();
+            self.restore(state);
         }
     }
 
@@ -155,7 +185,10 @@ impl InputBox {
                 self.kill_to_line_start();
                 true
             }
-            KeyCode::Char(c) => {
+            // Ctrl-only / Alt-only chords that reach here are unbound and must
+            // not type their letter. Ctrl+Alt together is AltGr on Windows
+            // layouts and does produce text.
+            KeyCode::Char(c) if ctrl == alt => {
                 self.exit_history_browse();
                 self.insert_char(c);
                 true
@@ -314,9 +347,9 @@ impl InputBox {
         let mut out = String::new();
         let s = start_col.min(self.lines[start_row].len());
         out.push_str(&self.lines[start_row][s..]);
-        for row in (start_row + 1)..end_row.min(self.lines.len()) {
+        for line in self.lines.iter().take(end_row).skip(start_row + 1) {
             out.push('\n');
-            out.push_str(&self.lines[row]);
+            out.push_str(line);
         }
         if end_row < self.lines.len() {
             out.push('\n');
@@ -1071,5 +1104,51 @@ mod tests {
         assert_eq!(input.text(), "llo");
         input.undo();
         assert_eq!(input.text(), "hello");
+    }
+
+    #[test]
+    fn unbound_ctrl_or_alt_char_does_not_insert() {
+        let mut input = InputBox::new();
+        assert!(!input.handle_key(key_with(KeyCode::Char('p'), KeyModifiers::CONTROL)));
+        assert!(!input.handle_key(key_with(KeyCode::Char('x'), KeyModifiers::ALT)));
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn altgr_char_still_inserts() {
+        let mut input = InputBox::new();
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        assert!(input.handle_key(key_with(KeyCode::Char('@'), altgr)));
+        assert_eq!(input.text(), "@");
+    }
+
+    #[test]
+    fn redo_reapplies_undone_edit() {
+        let mut input = InputBox::new();
+        for c in "ab".chars() {
+            input.handle_key(key(KeyCode::Char(c)));
+        }
+        input.undo();
+        input.undo();
+        assert!(input.is_empty());
+        input.redo();
+        assert_eq!(input.text(), "a");
+        input.redo();
+        assert_eq!(input.text(), "ab");
+        assert_eq!(input.cursor(), (0, 2));
+        input.redo();
+        assert_eq!(input.text(), "ab");
+        input.undo();
+        assert_eq!(input.text(), "a");
+    }
+
+    #[test]
+    fn new_edit_clears_redo() {
+        let mut input = InputBox::new();
+        input.handle_key(key(KeyCode::Char('a')));
+        input.undo();
+        input.handle_key(key(KeyCode::Char('b')));
+        input.redo();
+        assert_eq!(input.text(), "b");
     }
 }

@@ -58,7 +58,7 @@ pub fn apply_result_budget(output: ToolOutput, max_chars: usize, tool_use_id: &s
 }
 
 /// Canonical reject text. Fixed phrasing primes the model to stop and wait for instructions.
-const REJECT_MESSAGE: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+pub const REJECT_MESSAGE: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
 
 /// Build the canonical rejection message, optionally appended with the
 /// user's free-text feedback so the model can adjust its next move.
@@ -67,6 +67,20 @@ fn reject_message_with_feedback(feedback: Option<&str>) -> String {
         Some(text) => format!("{REJECT_MESSAGE}\n\nUser feedback: {text}"),
         None => REJECT_MESSAGE.to_string(),
     }
+}
+
+/// Whether `output` is the result of the user declining a permission prompt,
+/// as opposed to a policy deny, hook block, or a tool failure.
+#[must_use]
+pub fn is_user_rejection(output: &ToolOutput) -> bool {
+    output.is_error && is_user_rejection_text(&output.text())
+}
+
+/// Text-only form of [`is_user_rejection`] for results already flattened to
+/// a string (e.g. restored transcript cells, which also carry `is_error`).
+#[must_use]
+pub fn is_user_rejection_text(text: &str) -> bool {
+    text.starts_with(REJECT_MESSAGE)
 }
 
 /// A channel sender for streaming incremental tool output (e.g. bash stdout lines).
@@ -827,6 +841,20 @@ mod tests {
 
         let blank = reject_message_with_feedback(Some("   "));
         assert_eq!(blank, REJECT_MESSAGE);
+    }
+
+    #[test]
+    fn is_user_rejection_matches_only_prompt_denials() {
+        assert!(is_user_rejection(&ToolOutput::error(
+            reject_message_with_feedback(None)
+        )));
+        assert!(is_user_rejection(&ToolOutput::error(
+            reject_message_with_feedback(Some("no"))
+        )));
+        assert!(!is_user_rejection(&ToolOutput::success(REJECT_MESSAGE)));
+        assert!(!is_user_rejection(&ToolOutput::error(
+            "tool 'Bash' is denied by policy"
+        )));
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@
 //! Also exposes [`HelpOverlay`], a modal wrapper that shows the full
 //! expanded binding list on `Action::OpenHelp` (Ctrl+K Ctrl+H).
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -430,7 +430,7 @@ impl Overlay for HelpOverlay {
     fn handle_key(&mut self, key: KeyEvent) -> OverlayAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.scroll = self.scroll.saturating_sub(1);
                 OverlayAction::Consumed
             }

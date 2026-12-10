@@ -8,6 +8,7 @@
 use crab_agents::runtime::AgentRuntime;
 use crab_agents::{DefaultShell, ToolRegistry};
 use crab_commands::{CommandContext, CommandEffect, CommandRegistry, CommandResult, CostSnapshot};
+use crab_tools::executor::is_user_rejection;
 
 use crate::app::{App, ChatMessage};
 use crate::components::autocomplete::CommandInfo;
@@ -24,6 +25,16 @@ pub(super) fn builtin_slash_commands(registry: &CommandRegistry) -> Vec<CommandI
         .collect()
 }
 
+/// Result of a `!command` that ran on a background task.
+pub(super) struct ShellOutcome {
+    pub(super) tool_name: &'static str,
+    pub(super) output: String,
+    pub(super) is_error: bool,
+    /// The user declined the permission prompt; `output` is the model-facing
+    /// rejection text and must not be shown.
+    pub(super) rejected: bool,
+}
+
 /// What should happen after processing a user-submitted line.
 ///
 /// Any builtin slash command handled entirely in the TUI returns
@@ -35,6 +46,10 @@ pub(super) enum SubmitOutcome {
     SpawnQuery(String),
     /// Command was fully handled locally; no LLM call.
     Handled,
+    /// A `!command` is running; its result arrives on this receiver. The
+    /// REPL must keep pumping events meanwhile so a permission prompt the
+    /// shell tool raises can be shown and answered.
+    Shell(tokio::sync::oneshot::Receiver<ShellOutcome>),
     /// Tear down the session.
     Quit,
 }
@@ -59,10 +74,10 @@ pub(super) async fn handle_submit(
     // or Windows without `CRAB_USE_POWERSHELL_TOOL`).
     if let Some(command) = trimmed.strip_prefix('!') {
         let command = command.trim();
-        if !command.is_empty() {
-            run_shell_command(rt, app, command).await;
+        if command.is_empty() {
+            return SubmitOutcome::Handled;
         }
-        return SubmitOutcome::Handled;
+        return SubmitOutcome::Shell(spawn_shell_command(rt, command));
     }
 
     if !trimmed.starts_with('/') {
@@ -352,32 +367,53 @@ fn resolve_shell_tool_name(default_shell: DefaultShell, registry: &ToolRegistry)
     }
 }
 
-/// Execute `command` via the configured shell tool and push the result
-/// into the transcript as a system message. Permissions are honored —
-/// the tool's standard ASK / DENY paths still apply.
-async fn run_shell_command(rt: &AgentRuntime, app: &mut App, command: &str) {
+/// Start `command` via the configured shell tool on a background task.
+/// Permissions are honored — the tool's standard ASK / DENY paths still
+/// apply, which is why it must not run inline on the REPL loop. The
+/// submitted `!command` line is already in the transcript from the submit
+/// path, so only the result is appended later.
+fn spawn_shell_command(
+    rt: &AgentRuntime,
+    command: &str,
+) -> tokio::sync::oneshot::Receiver<ShellOutcome> {
     let tool_name = resolve_shell_tool_name(rt.default_shell(), rt.executor().registry());
-
-    // Echo the user's command into the transcript so the output has
-    // context — the renderer otherwise loses it (we never round-trip
-    // through the LLM).
-    app.messages.push(ChatMessage::User {
-        text: format!("!{command}"),
-    });
-
     let input = serde_json::json!({ "command": command });
     let ctx = rt.tool_ctx().clone();
-    let result = rt.executor().execute(tool_name, input, &ctx).await;
+    let executor = std::sync::Arc::clone(rt.executor());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (output, is_error, rejected) = match executor.execute(tool_name, input, &ctx).await {
+            Ok(out) => (out.text(), out.is_error, is_user_rejection(&out)),
+            Err(e) => (format!("[shell error] {e}"), true, false),
+        };
+        let _ = tx.send(ShellOutcome {
+            tool_name,
+            output,
+            is_error,
+            rejected,
+        });
+    });
+    rx
+}
 
-    let (output, is_error) = match result {
-        Ok(out) => (out.text(), out.is_error),
-        Err(e) => (format!("[shell error] {e}"), true),
-    };
-
+/// Push a finished `!command` result into the transcript. A declined
+/// permission prompt already left a `ToolRejected` line when the user
+/// answered it, so only add one if that line is missing.
+pub(super) fn apply_shell_outcome(app: &mut App, outcome: ShellOutcome) {
+    if outcome.rejected {
+        if !matches!(app.messages.last(), Some(ChatMessage::ToolRejected { .. })) {
+            app.messages.push(ChatMessage::ToolRejected {
+                tool_name: outcome.tool_name.to_string(),
+                summary: "Shell command rejected".into(),
+                display: None,
+            });
+        }
+        return;
+    }
     app.messages.push(ChatMessage::ToolResult {
-        tool_name: tool_name.to_string(),
-        output,
-        is_error,
+        tool_name: outcome.tool_name.to_string(),
+        output: outcome.output,
+        is_error: outcome.is_error,
         display: None,
         collapsed: false,
         is_read_only: false,
@@ -388,6 +424,64 @@ async fn run_shell_command(rt: &AgentRuntime, app: &mut App, command: &str) {
 mod tests {
     use super::*;
     use crab_tools::builtin::create_default_registry;
+
+    fn rejected_outcome() -> ShellOutcome {
+        ShellOutcome {
+            tool_name: "Bash",
+            output: "The user doesn't want to proceed with this tool use. STOP".into(),
+            is_error: true,
+            rejected: true,
+        }
+    }
+
+    fn shown_text(app: &App) -> String {
+        app.messages
+            .iter()
+            .filter_map(|m| match m {
+                ChatMessage::ToolResult { output, .. } => Some(output.clone()),
+                ChatMessage::ToolRejected { summary, .. } => Some(summary.clone()),
+                ChatMessage::System { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn rejected_shell_outcome_keeps_existing_rejection_line_only() {
+        let mut app = App::new("test");
+        app.messages.push(ChatMessage::ToolRejected {
+            tool_name: "bash".into(),
+            summary: "Bash rejected (ls)".into(),
+            display: None,
+        });
+        apply_shell_outcome(&mut app, rejected_outcome());
+        assert_eq!(app.messages.len(), 1);
+        assert!(!shown_text(&app).contains("STOP"));
+    }
+
+    #[test]
+    fn rejected_shell_outcome_adds_short_line_when_missing() {
+        let mut app = App::new("test");
+        apply_shell_outcome(&mut app, rejected_outcome());
+        let text = shown_text(&app);
+        assert_eq!(text, "Shell command rejected");
+    }
+
+    #[test]
+    fn shell_outcome_shows_tool_output() {
+        let mut app = App::new("test");
+        apply_shell_outcome(
+            &mut app,
+            ShellOutcome {
+                tool_name: "Bash",
+                output: "hello".into(),
+                is_error: false,
+                rejected: false,
+            },
+        );
+        assert_eq!(shown_text(&app), "hello");
+    }
 
     #[test]
     fn resolve_defaults_to_bash() {

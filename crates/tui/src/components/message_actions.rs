@@ -5,7 +5,7 @@
 //! back through a `MessageAction` `AppEvent` that the App loop applies to
 //! the targeted message index.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -164,7 +164,7 @@ impl Overlay for MessageActionsMenu {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => OverlayAction::Dismiss,
             KeyCode::Enter => OverlayAction::Execute(self.event_for(self.selected_action())),
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.move_up();
                 OverlayAction::Consumed
             }
@@ -172,7 +172,7 @@ impl Overlay for MessageActionsMenu {
                 self.move_down();
                 OverlayAction::Consumed
             }
-            KeyCode::Char(c) => {
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 if let Some(action) = Self::action_for_key(c) {
                     OverlayAction::Execute(self.event_for(action))
                 } else {

@@ -74,6 +74,12 @@ impl AutoComplete {
         self.commands = commands;
     }
 
+    /// Registered slash commands.
+    #[must_use]
+    pub fn commands(&self) -> &[CommandInfo] {
+        &self.commands
+    }
+
     /// Register teammate names for `@member` completion.
     pub fn set_members(&mut self, members: Vec<String>) {
         self.members = members;
@@ -310,7 +316,7 @@ impl AutoComplete {
             } else if let Some(last_sep) = token.rfind(['/', '\\']) {
                 format!("{}{name}", &token[..=last_sep])
             } else {
-                name.clone()
+                name
             };
 
             self.candidates.push(Completion {

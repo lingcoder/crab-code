@@ -148,19 +148,16 @@ impl FileHistory {
     /// List snapshots recorded for a given file, oldest first.
     #[must_use]
     pub fn snapshots_for(&self, path: &Path) -> Vec<Snapshot> {
-        self.index
-            .get(path)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .map(|(v, storage)| Snapshot {
-                        path: path.to_path_buf(),
-                        version: *v,
-                        storage: storage.clone(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.index.get(path).map_or_default(|entries| {
+            entries
+                .iter()
+                .map(|(v, storage)| Snapshot {
+                    path: path.to_path_buf(),
+                    version: *v,
+                    storage: storage.clone(),
+                })
+                .collect()
+        })
     }
 
     /// Restore `path` to the snapshot at `version`. The current on-disk

@@ -150,17 +150,14 @@ impl McpClient {
         let server_impl = peer_info.as_ref().and_then(|info| info.server_info.clone());
         let capabilities = peer_info
             .as_ref()
-            .map(|info| info.capabilities.clone())
-            .unwrap_or_default();
+            .map_or_default(|info| info.capabilities.clone());
         let protocol_version = peer_info
             .as_ref()
-            .map(|info| info.protocol_version.to_string())
-            .unwrap_or_default();
+            .map_or_default(|info| info.protocol_version.to_string());
         let impl_name = server_impl
             .as_ref()
-            .map(|info| info.name.clone())
-            .unwrap_or_default();
-        let impl_version = server_impl.map(|info| info.version).unwrap_or_default();
+            .map_or_default(|info| info.name.clone());
+        let impl_version = server_impl.map_or_default(|info| info.version);
 
         tracing::info!(
             server = server_name,
@@ -336,8 +333,7 @@ fn convert_tool(tool: rmcp::model::Tool) -> McpToolDef {
         name: tool.name.into_owned(),
         description: tool
             .description
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_default(),
+            .map_or_default(std::borrow::Cow::into_owned),
         input_schema: Value::Object((*tool.input_schema).clone()),
     }
 }

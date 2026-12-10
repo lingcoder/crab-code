@@ -243,7 +243,7 @@ impl AnthropicClient {
         let models = body
             .get("data")
             .and_then(|d| d.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|m| {
                         let id = m.get("id")?.as_str()?.to_string();
@@ -258,8 +258,7 @@ impl AnthropicClient {
                         })
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
 
         Ok(models)
     }

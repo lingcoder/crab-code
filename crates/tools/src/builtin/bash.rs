@@ -569,8 +569,7 @@ impl Tool for BashTool {
         let text = output.text();
         let cmd = input["command"]
             .as_str()
-            .map(|c| truncate_chars(c, 80, "…"))
-            .unwrap_or_default();
+            .map_or_default(|c| truncate_chars(c, 80, "…"));
 
         let mut lines = vec![ToolDisplayLine::new(
             format!("Command failed: {cmd}"),

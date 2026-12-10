@@ -4,7 +4,7 @@
 //! Triggered by `Action::OpenMemoryBrowser` (default: Ctrl+K Ctrl+M) which
 //! loads the entries via a fresh `MemoryStore::scan()` on demand.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -353,7 +353,7 @@ impl MemoryBrowserOverlay {
     fn handle_list_key(&mut self, key: KeyEvent) -> OverlayAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.selected = self.selected.saturating_sub(1);
                 OverlayAction::Consumed
             }
@@ -378,7 +378,7 @@ impl MemoryBrowserOverlay {
                 OverlayAction::Consumed
             }
             KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(1);
                 OverlayAction::Consumed
             }

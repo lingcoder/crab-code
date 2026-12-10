@@ -40,6 +40,7 @@ unicode-width.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 vt100.workspace = true

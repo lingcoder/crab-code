@@ -3,7 +3,7 @@
 //! Opened via `/resume` with no args. Lists known sessions (populated by
 //! [`SessionSidebar`]) and emits [`AppEvent::SwitchSession`] on selection.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -149,7 +149,7 @@ impl Overlay for ResumeBrowserOverlay {
     fn handle_key(&mut self, key: KeyEvent) -> OverlayAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.move_up();
                 OverlayAction::Consumed
             }

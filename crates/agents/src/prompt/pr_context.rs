@@ -147,20 +147,17 @@ fn fetch_pr_info(pr_ref: &str) -> crab_core::Result<PrInfo> {
     let state = raw["state"].as_str().unwrap_or("").to_string();
     let url = raw["url"].as_str().unwrap_or("").to_string();
 
-    let changed_files = raw["files"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|f| {
-                    Some(ChangedFile {
-                        path: f["path"].as_str()?.to_string(),
-                        additions: f["additions"].as_u64().unwrap_or(0) as u32,
-                        deletions: f["deletions"].as_u64().unwrap_or(0) as u32,
-                    })
+    let changed_files = raw["files"].as_array().map_or_default(|arr| {
+        arr.iter()
+            .filter_map(|f| {
+                Some(ChangedFile {
+                    path: f["path"].as_str()?.to_string(),
+                    additions: f["additions"].as_u64().unwrap_or(0) as u32,
+                    deletions: f["deletions"].as_u64().unwrap_or(0) as u32,
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
 
     Ok(PrInfo {
         number,

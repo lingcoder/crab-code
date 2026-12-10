@@ -21,7 +21,7 @@ futures = "0.3"
 # ─── Serialization ───
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde-saphyr = "2"
+serde-saphyr = "3"
 toml = "1.1.2"
 
 # ─── CLI ───
@@ -60,7 +60,7 @@ tracing-appender = "0.2"
 globset = "0.4"
 similar = "3"
 regex = "1"
-notify = "8"
+notify = "9"
 ignore = "0.4"
 fd-lock = "4.0"
 dunce = "1"
@@ -75,6 +75,7 @@ pulldown-cmark = "0.13"
 # ─── System ───
 directories = "6"
 libc = "0.2"
+rustix = { version = "1", default-features = false, features = ["std", "event"] }
 
 # ─── Auth ───
 keyring = "4"
@@ -113,7 +114,7 @@ unicode-width = "0.2"
 strip-ansi-escapes = "0.2"
 textwrap = "0.16"
 url = "2"
-jsonschema = "0.60"
+jsonschema = "0.65"
 toml_edit = "0.25"
 schemars = "1"
 nucleo-matcher = "0.3"
@@ -121,25 +122,25 @@ nucleo-matcher = "0.3"
 # ─── Remote / Sandbox / Jobs ───
 # rust_crypto: pure-rust HMAC/RSA backend; avoids cmake + aws_lc_rs build deps
 # across Windows / Linux CI.
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto", "use_pem"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 # AWS event-stream (vnd.amazon.eventstream) framing for Bedrock streaming.
 aws-smithy-eventstream = "0.61"
 aws-smithy-types = "1"
 bytes = "1"
 # Agent Client Protocol (Zed) — editor ↔ agent standard, official Rust SDK
-agent-client-protocol = "3"
+agent-client-protocol = "5"
 async-trait = "0.1"
 webbrowser = "1"
 urlencoding = "2"
 infer = "0.22"
 shellexpand = "3"
 axum = { version = "0.8", features = ["ws"] }
-croner = "4"
+croner = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # Linux-only process sandbox
 landlock = "0.4"
 # Windows Job Object sandbox (target-gated in crab-sandbox)
-windows-sys = { version = "^0.61.2", features = [
+windows-sys = { version = "^0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",

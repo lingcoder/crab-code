@@ -55,8 +55,7 @@ impl TrustContext {
             .mcp_servers
             .as_ref()
             .and_then(|v| v.as_object())
-            .map(|obj| obj.keys().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|obj| obj.keys().cloned().collect());
 
         let hook_count = merged.hooks.as_ref().map_or(0, |v| {
             crab_config::hooks::parse_hooks(v).map_or(0, |h| h.len())
@@ -65,8 +64,7 @@ impl TrustContext {
         let env_vars = merged
             .env
             .as_ref()
-            .map(|m| m.keys().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|m| m.keys().cloned().collect());
 
         Self {
             mcp_servers,

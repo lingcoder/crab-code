@@ -215,10 +215,7 @@ pub fn from_chat_completion_response(resp: ChatCompletionResponse) -> Result<Mes
         content,
     };
 
-    let usage = resp
-        .usage
-        .map(|u| from_completion_usage(&u))
-        .unwrap_or_default();
+    let usage = resp.usage.map_or_default(|u| from_completion_usage(&u));
 
     Ok(MessageResponse {
         id: resp.id,

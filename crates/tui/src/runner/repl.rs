@@ -25,7 +25,10 @@ use crate::event_broker::EventBroker;
 use crate::frame_requester::FrameRequester;
 use crate::terminal_detection::InsertHistoryMode;
 
-use super::slash::{SubmitOutcome, builtin_slash_commands, handle_submit};
+use super::alt_scope;
+use super::slash::{
+    ShellOutcome, SubmitOutcome, apply_shell_outcome, builtin_slash_commands, handle_submit,
+};
 
 /// The core render + event loop.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -46,13 +49,13 @@ pub(super) async fn run_loop(
 ) -> anyhow::Result<()> {
     // `state` starts as None (Initializing) and is populated by InitComplete.
     let mut state: Option<AgentRuntime> = None;
-    let mut slash_registry = CommandRegistry::new();
-    crab_commands::builtin::register_all(&mut slash_registry);
+    let slash_registry = CommandRegistry::new();
     app.set_slash_commands(builtin_slash_commands(&slash_registry));
     let mut init_rx = Some(init_rx);
 
     let mut conv_return: Option<tokio::sync::oneshot::Receiver<crab_agents::QueryTaskResult>> =
         None;
+    let mut shell_return: Option<tokio::sync::oneshot::Receiver<ShellOutcome>> = None;
     // Conversation length captured right before each spawned query, so the
     // post-query team-marker scan only sees messages that query appended.
     let mut pre_query_len: usize = 0;
@@ -88,31 +91,44 @@ pub(super) async fn run_loop(
     let mut needs_redraw = true;
 
     loop {
+        if sync_alt_screen(terminal, app)? {
+            needs_redraw = true;
+        }
+        let in_alt_screen = terminal.is_alt_screen_active();
         let width = terminal.size()?.width.max(1);
 
         // When the terminal width changes, re-render all finalized history
         // at the new width so scrollback content doesn't wrap incorrectly.
-        if app.needs_scrollback_rebuild(width) {
+        // Deferred while in the alt-screen: the clear would hit the alt
+        // buffer and leave the main-screen scrollback at the old width.
+        if !in_alt_screen && app.needs_scrollback_rebuild(width) {
             execute!(terminal.backend_mut(), Clear(ClearType::All))?;
             terminal.clear()?;
             app.rebuild_scrollback(width);
         }
 
         if needs_redraw {
-            app.drain_finalized_into_pending(width);
-            app.flush_streaming_assistant_lines(width);
-            if !app.pending_history.is_empty() {
-                let lines = app.pending_history.take();
-                crate::insert_history::insert_history_lines_with_mode(
-                    terminal,
-                    &lines,
-                    insert_mode,
-                )?;
+            if in_alt_screen {
+                // History stays in `app.messages` / `pending_history` until
+                // the overlay closes; inserting now would land in the alt
+                // buffer and vanish on leave.
+                alt_scope::fit_viewport(terminal)?;
+            } else {
+                app.drain_finalized_into_pending(width);
+                app.flush_streaming_assistant_lines(width);
+                if !app.pending_history.is_empty() {
+                    let lines = app.pending_history.take();
+                    crate::insert_history::insert_history_lines_with_mode(
+                        terminal,
+                        &lines,
+                        insert_mode,
+                    )?;
+                }
+                if matches!(app.state, crate::app::AppState::Idle) {
+                    sticky_height = 0;
+                }
+                let _viewport = compute_inline_viewport(terminal, app, &mut sticky_height)?;
             }
-            if matches!(app.state, crate::app::AppState::Idle) {
-                sticky_height = 0;
-            }
-            let _viewport = compute_inline_viewport(terminal, app, &mut sticky_height)?;
             terminal.draw(|frame| {
                 app.render(frame.area(), frame.buffer_mut());
             })?;
@@ -190,6 +206,21 @@ pub(super) async fn run_loop(
                     app.notifications.warn("Background initialization failed".to_string());
                     app.state = crate::app::AppState::Idle;
                 }
+                needs_redraw = true;
+                continue;
+            }
+            outcome = async {
+                match shell_return.as_mut() {
+                    Some(rx) => rx.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                shell_return = None;
+                if let Ok(outcome) = outcome {
+                    apply_shell_outcome(app, outcome);
+                }
+                app.state = crate::app::AppState::Idle;
+                app.spinner.stop();
                 needs_redraw = true;
                 continue;
             }
@@ -275,6 +306,9 @@ pub(super) async fn run_loop(
                                 app.state = crate::app::AppState::Idle;
                                 app.spinner.stop();
                             }
+                            SubmitOutcome::Shell(rx) => {
+                                shell_return = Some(rx);
+                            }
                             SubmitOutcome::Quit => {
                                 // /exit hit from the queued path — mirror
                                 // the AppAction::Quit branch: cancel, fire
@@ -358,6 +392,7 @@ pub(super) async fn run_loop(
                 // The first prompt starts a turn; any others queue behind it.
                 // A fired job thus never interrupts a live turn or typing.
                 if conv_return.is_none()
+                    && shell_return.is_none()
                     && app.input.is_empty()
                     && app.command_queue.is_empty()
                     && let Some(ref rt) = state
@@ -453,6 +488,9 @@ pub(super) async fn run_loop(
                         app.state = crate::app::AppState::Idle;
                         app.spinner.stop();
                     }
+                    SubmitOutcome::Shell(rx) => {
+                        shell_return = Some(rx);
+                    }
                     SubmitOutcome::Quit => {
                         cancel.cancel();
                         rt.fire_lifecycle_hook(
@@ -509,11 +547,12 @@ pub(super) async fn run_loop(
                 }
             }
             AppAction::ExternalEditor(initial_text) => {
-                // Inline-viewport mode: just hand the terminal back to the
-                // editor — no alt-screen toggle needed. Bracketed paste is
-                // disabled so the editor's own paste handling stays clean,
-                // and raw mode goes off so the editor's input behaves
-                // normally.
+                // Hand the terminal back to the editor on the main screen;
+                // an open overlay re-enters the alt-screen on the next loop
+                // iteration. Bracketed paste is disabled so the editor's own
+                // paste handling stays clean, and raw mode goes off so the
+                // editor's input behaves normally.
+                alt_scope::leave(terminal).ok();
                 disable_raw_mode().ok();
                 execute!(terminal.backend_mut(), DisableBracketedPaste).ok();
 
@@ -564,6 +603,24 @@ pub(super) async fn run_loop(
     }
 
     Ok(())
+}
+
+/// Enter the alt-screen when the overlay stack becomes non-empty and leave it
+/// when it empties. Returns `true` on a transition.
+fn sync_alt_screen<B>(terminal: &mut Terminal<B>, app: &App) -> io::Result<bool>
+where
+    B: ratatui::backend::Backend<Error = io::Error> + std::io::Write,
+{
+    let overlay_open = !app.overlay_stack.is_empty();
+    if overlay_open == terminal.is_alt_screen_active() {
+        return Ok(false);
+    }
+    if overlay_open {
+        alt_scope::enter(terminal)?;
+    } else {
+        alt_scope::leave(terminal)?;
+    }
+    Ok(true)
 }
 
 /// Resize the inline viewport in place. Keeps viewport.y stable from frame
@@ -913,6 +970,117 @@ impl SigcontStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_backend::VT100Backend;
+
+    #[test]
+    fn sync_alt_screen_follows_overlay_stack() {
+        let mut terminal = Terminal::with_options(VT100Backend::new(80, 24)).unwrap();
+        let inline = Rect::new(0, 18, 80, 6);
+        terminal.set_viewport_area(inline);
+        let mut app = App::new("test");
+
+        assert!(!sync_alt_screen(&mut terminal, &app).unwrap());
+
+        app.overlay_stack.push(Box::new(
+            crate::components::shortcut_hint::HelpOverlay::new(),
+        ));
+        assert!(sync_alt_screen(&mut terminal, &app).unwrap());
+        assert!(terminal.is_alt_screen_active());
+        assert_eq!(terminal.viewport_area, Rect::new(0, 0, 80, 24));
+        assert!(!sync_alt_screen(&mut terminal, &app).unwrap());
+
+        app.overlay_stack.pop();
+        assert!(sync_alt_screen(&mut terminal, &app).unwrap());
+        assert!(!terminal.is_alt_screen_active());
+        assert_eq!(terminal.viewport_area, inline);
+    }
+
+    #[test]
+    fn help_overlay_renders_full_card_in_alt_screen() {
+        let mut terminal = Terminal::with_options(VT100Backend::new(160, 45)).unwrap();
+        terminal.set_viewport_area(Rect::new(0, 39, 160, 6));
+        let mut app = App::new("test");
+        app.overlay_stack.push(Box::new(
+            crate::components::shortcut_hint::HelpOverlay::new(),
+        ));
+
+        sync_alt_screen(&mut terminal, &app).unwrap();
+        terminal
+            .draw(|frame| app.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+
+        let contents = terminal.backend().vt100().screen().contents();
+        let rows = contents.lines().filter(|l| !l.trim().is_empty()).count();
+        assert!(rows > 6, "help card clipped to {rows} rows:\n{contents}");
+    }
+
+    #[test]
+    fn stacked_overlay_hides_the_one_beneath() {
+        let mut terminal = Terminal::with_options(VT100Backend::new(160, 45)).unwrap();
+        terminal.set_viewport_area(Rect::new(0, 39, 160, 6));
+        let mut app = App::new("test");
+        app.overlay_stack.push(Box::new(
+            crate::components::shortcut_hint::HelpOverlay::new(),
+        ));
+        app.overlay_stack.push(Box::new(
+            crate::components::command_palette::CommandPaletteOverlay::new(vec![
+                crate::components::autocomplete::CommandInfo {
+                    name: "config".into(),
+                    description: "Open config".into(),
+                },
+            ]),
+        ));
+
+        sync_alt_screen(&mut terminal, &app).unwrap();
+        terminal
+            .draw(|frame| app.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+
+        let contents = terminal.backend().vt100().screen().contents();
+        assert!(contents.contains("Command Palette"), "{contents}");
+        assert!(
+            !contents.contains("Help"),
+            "help overlay bled through:\n{contents}"
+        );
+    }
+
+    #[test]
+    fn leaving_alt_screen_redraws_inline_chrome() {
+        let mut terminal = Terminal::with_options(VT100Backend::new(80, 24)).unwrap();
+        let mut app = App::new("test");
+        let mut sticky_height = 0;
+        compute_inline_viewport(&mut terminal, &app, &mut sticky_height).unwrap();
+        terminal
+            .draw(|frame| app.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+        let inline_before = terminal.backend().vt100().screen().contents();
+
+        app.overlay_stack.push(Box::new(
+            crate::components::shortcut_hint::HelpOverlay::new(),
+        ));
+        sync_alt_screen(&mut terminal, &app).unwrap();
+        terminal
+            .draw(|frame| app.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+
+        app.overlay_stack.pop();
+        sync_alt_screen(&mut terminal, &app).unwrap();
+        compute_inline_viewport(&mut terminal, &app, &mut sticky_height).unwrap();
+        terminal
+            .draw(|frame| app.render(frame.area(), frame.buffer_mut()))
+            .unwrap();
+
+        let screen = terminal.backend().vt100().screen();
+        assert!(!screen.alternate_screen());
+        let contents = screen.contents();
+        assert!(!contents.contains("Help"), "{contents}");
+        assert!(contents.contains('❯'), "input row missing:\n{contents}");
+        assert!(
+            contents.contains("? for shortcuts"),
+            "bottom bar missing:\n{contents}"
+        );
+        assert_eq!(contents, inline_before);
+    }
 
     #[tokio::test]
     async fn run_external_editor_roundtrip_with_noop_editor() {

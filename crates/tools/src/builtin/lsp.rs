@@ -732,13 +732,11 @@ fn format_diagnostics(diagnostics: &HashMap<String, Vec<Value>>, file_uri: &str)
             .unwrap_or("<no message>");
 
         let range = diag.get("range").and_then(|r| r.get("start"));
-        let loc = range
-            .map(|start| {
-                let l = start.get("line").and_then(Value::as_u64).unwrap_or(0) + 1;
-                let c = start.get("character").and_then(Value::as_u64).unwrap_or(0) + 1;
-                format!(":{l}:{c}")
-            })
-            .unwrap_or_default();
+        let loc = range.map_or_default(|start| {
+            let l = start.get("line").and_then(Value::as_u64).unwrap_or(0) + 1;
+            let c = start.get("character").and_then(Value::as_u64).unwrap_or(0) + 1;
+            format!(":{l}:{c}")
+        });
 
         lines.push(format!("[{severity}{loc}] {msg}"));
     }

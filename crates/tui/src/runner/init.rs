@@ -80,8 +80,8 @@ pub(super) fn prepare(config: TuiConfig) -> anyhow::Result<PreparedRuntime> {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
-        // LeaveAlternateScreen is defensive — it's only meaningful if a panic
-        // happened while an overlay had pushed us into the alt-screen.
+        // The REPL keeps the alt-screen active while any overlay is open, so
+        // a panic there must return to the main screen before printing.
         let _ = execute!(io::stdout(), DisableBracketedPaste, LeaveAlternateScreen);
         default_hook(info);
     }));

@@ -68,7 +68,7 @@ pub fn show_session(session_id: &str) -> anyhow::Result<()> {
                 crab_utils::text::truncate_chars(&text, 2000, "")
             )
         } else {
-            text.clone()
+            text
         };
         println!("[{role}]\n{truncated}\n");
     }

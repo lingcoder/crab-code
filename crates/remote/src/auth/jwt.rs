@@ -62,7 +62,7 @@ pub fn sign(
         exp: iat + ttl_seconds,
     };
     let header = Header::new(jsonwebtoken::Algorithm::HS256);
-    let token = jsonwebtoken::encode(&header, &claims, &EncodingKey::from_secret(secret))?;
+    let token = jsonwebtoken::encode(&header, &claims, &EncodingKey::from_secret(secret)?)?;
     Ok(token)
 }
 
@@ -74,7 +74,7 @@ pub fn verify(secret: &[u8], token: &str) -> Result<Claims, JwtError> {
     validation.set_required_spec_claims(&["exp", "sub", "iat"]);
     validation.validate_exp = true;
     let data =
-        jsonwebtoken::decode::<Claims>(token, &DecodingKey::from_secret(secret), &validation)?;
+        jsonwebtoken::decode::<Claims>(token, &DecodingKey::from_secret(secret)?, &validation)?;
     Ok(data.claims)
 }
 
@@ -137,7 +137,7 @@ mod tests {
         let token = jsonwebtoken::encode(
             &Header::new(jsonwebtoken::Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(SECRET),
+            &EncodingKey::from_secret(SECRET).unwrap(),
         )
         .unwrap();
         assert!(verify(SECRET, &token).is_err());

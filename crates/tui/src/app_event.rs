@@ -9,7 +9,8 @@
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     // ── Input ──
-    /// User submitted text from the input box.
+    /// Submit `text` as if the user typed it and pressed Enter (e.g. a
+    /// command palette pick).
     InputSubmit(String),
     /// User cancelled input (Esc).
     InputCancel,
@@ -42,8 +43,6 @@ pub enum AppEvent {
     OpenSearch,
     /// Close in-conversation search.
     CloseSearch,
-    /// Open the command palette overlay.
-    OpenCommandPalette,
     /// Open history search overlay.
     OpenHistorySearch,
     /// Open model picker overlay.
