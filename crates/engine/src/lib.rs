@@ -68,6 +68,9 @@ pub struct QueryConfig {
     pub retry_policy: Option<RetryPolicy>,
     /// Fallback model when the primary is overloaded (HTTP 529) or rate-limited (429).
     pub fallback_model: Option<ModelId>,
+    /// Stop before the next API request once the run's `CostAccumulator`
+    /// total reaches this many USD. `None` = unlimited.
+    pub max_budget_usd: Option<f64>,
     /// Model override for plan mode (stronger model for architectural reasoning).
     /// When set and plan mode is active, this model is used instead of the primary.
     pub plan_model: Option<ModelId>,

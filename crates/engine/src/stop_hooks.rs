@@ -7,10 +7,12 @@
 // ─── Stop reason ───────────────────────────────────────────────────────
 
 /// The reason the agent loop should stop.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StopReason {
     /// Maximum number of turns reached.
     MaxTurns(u32),
+    /// Accumulated API cost reached the configured USD limit.
+    BudgetExceeded { limit_usd: f64, spent_usd: f64 },
     /// Token budget has been exhausted.
     TokenBudgetExceeded,
     /// The user explicitly cancelled the operation.
@@ -27,6 +29,13 @@ impl std::fmt::Display for StopReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MaxTurns(n) => write!(f, "maximum turns reached ({n})"),
+            Self::BudgetExceeded {
+                limit_usd,
+                spent_usd,
+            } => write!(
+                f,
+                "maximum budget reached (${spent_usd:.4} spent, limit ${limit_usd:.2})"
+            ),
             Self::TokenBudgetExceeded => f.write_str("token budget exceeded"),
             Self::UserCancel => f.write_str("cancelled by user"),
             Self::ExplicitStop => f.write_str("explicit stop signal"),
@@ -34,6 +43,17 @@ impl std::fmt::Display for StopReason {
             Self::Error(msg) => write!(f, "error: {msg}"),
         }
     }
+}
+
+/// Return [`StopReason::BudgetExceeded`] once `spent_usd` has reached
+/// `max_budget_usd`. `None` means no limit.
+#[must_use]
+pub fn check_budget(max_budget_usd: Option<f64>, spent_usd: f64) -> Option<StopReason> {
+    let limit_usd = max_budget_usd?;
+    (spent_usd >= limit_usd).then_some(StopReason::BudgetExceeded {
+        limit_usd,
+        spent_usd,
+    })
 }
 
 // ─── Stop conditions ───────────────────────────────────────────────────
@@ -146,5 +166,46 @@ mod tests {
             StopReason::NoToolCalls.to_string(),
             "no tool calls in response"
         );
+        assert_eq!(
+            StopReason::BudgetExceeded {
+                limit_usd: 5.0,
+                spent_usd: 5.123_45,
+            }
+            .to_string(),
+            "maximum budget reached ($5.1235 spent, limit $5.00)"
+        );
+    }
+
+    #[test]
+    fn check_budget_without_limit_never_stops() {
+        assert_eq!(check_budget(None, 1_000.0), None);
+    }
+
+    #[test]
+    fn check_budget_under_limit_continues() {
+        assert_eq!(check_budget(Some(1.0), 0.999), None);
+    }
+
+    #[test]
+    fn check_budget_stops_at_and_over_limit() {
+        assert_eq!(
+            check_budget(Some(1.0), 1.0),
+            Some(StopReason::BudgetExceeded {
+                limit_usd: 1.0,
+                spent_usd: 1.0,
+            })
+        );
+        assert_eq!(
+            check_budget(Some(1.0), 1.5),
+            Some(StopReason::BudgetExceeded {
+                limit_usd: 1.0,
+                spent_usd: 1.5,
+            })
+        );
+    }
+
+    #[test]
+    fn check_budget_zero_limit_stops_before_any_spend() {
+        assert!(check_budget(Some(0.0), 0.0).is_some());
     }
 }

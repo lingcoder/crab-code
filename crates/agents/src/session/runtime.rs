@@ -236,6 +236,7 @@ impl AgentSession {
                 .as_deref()
                 .and_then(|e| e.parse::<crab_engine::EffortLevel>().ok()),
             fallback_model: session_config.fallback_model.map(ModelId::from),
+            max_budget_usd: session_config.max_budget_usd,
             plan_model: None,
             source: crab_core::query::QuerySource::Repl,
             compaction_client: Some(compaction_client),

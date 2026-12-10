@@ -215,6 +215,13 @@ pub async fn query_loop(
             return Ok(());
         }
 
+        if let Some(reason) =
+            crate::stop_hooks::check_budget(config.max_budget_usd, cost_tracker.total_cost_usd())
+        {
+            tracing::info!(%reason, "stopping query loop");
+            return Err(crab_core::Error::Other(reason.to_string()));
+        }
+
         // Check context usage: first try upgrading to a larger-context model
         // variant; fall through to compaction if no upgrade is available.
         try_upgrade_or_compact(
@@ -1395,6 +1402,7 @@ mod tests {
             session_id: None,
             effort: None,
             fallback_model: None,
+            max_budget_usd: None,
             plan_model: None,
             source: QuerySource::Repl,
             compaction_client: None,
@@ -1420,6 +1428,7 @@ mod tests {
             session_id: None,
             effort: None,
             fallback_model: None,
+            max_budget_usd: None,
             plan_model: None,
             source: QuerySource::Repl,
             compaction_client: None,
@@ -1563,6 +1572,7 @@ mod tests {
             session_id: None,
             effort: None,
             fallback_model: Some(ModelId::from("claude-sonnet-4-20250514")),
+            max_budget_usd: None,
             plan_model: None,
             source: QuerySource::Repl,
             compaction_client: None,
@@ -1663,6 +1673,7 @@ mod tests {
             session_id: None,
             effort: None,
             fallback_model: None,
+            max_budget_usd: None,
             plan_model: Some(ModelId::from("claude-opus-4-20250514")),
             source: QuerySource::Repl,
             compaction_client: None,
@@ -1777,6 +1788,86 @@ mod tests {
             rx.recv().await.is_none(),
             "no events expected at Ok usage level"
         );
+    }
+
+    // ─── max budget ───
+
+    fn budget_config(max_budget_usd: Option<f64>) -> QueryConfig {
+        QueryConfig {
+            model: ModelId::from("gpt-4o"),
+            max_tokens: 1024,
+            temperature: None,
+            tool_schemas: vec![],
+            cache_enabled: false,
+            budget_tokens: None,
+            retry_policy: None,
+            hook_executor: None,
+            session_id: None,
+            effort: None,
+            fallback_model: None,
+            max_budget_usd,
+            plan_model: None,
+            source: QuerySource::Repl,
+            compaction_client: None,
+            compaction_config: crab_session::CompactionConfig::default(),
+            session_persister: None,
+        }
+    }
+
+    fn budget_tool_ctx() -> ToolContext {
+        ToolContext {
+            working_dir: std::env::temp_dir(),
+            permission_mode: crab_core::permission::PermissionMode::Default,
+            session_id: String::new(),
+            cancellation_token: CancellationToken::new(),
+            permission_policy: crab_core::permission::PermissionPolicy::default(),
+            ext: crab_core::tool::ToolContextExt::default(),
+            job_registry: None,
+            nested_memory_triggers: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
+        }
+    }
+
+    #[tokio::test]
+    async fn exhausted_budget_stops_before_api_request() {
+        use crab_api::openai::OpenAiClient;
+        let backend = LlmBackend::OpenAi(OpenAiClient::new("http://127.0.0.1:9", None));
+        let executor = ToolExecutor::new(Arc::new(ToolRegistry::new()));
+        let mut conv = Conversation::new("s".into(), String::new(), 1_000_000);
+        conv.push_user("hello");
+        let messages_before = conv.messages().len();
+
+        let mut cost = CostAccumulator {
+            total_cost_usd: 2.5,
+            api_calls: 1,
+            ..CostAccumulator::default()
+        };
+        let (tx, mut rx) = mpsc::channel::<Event>(16);
+
+        let err = query_loop(
+            &mut conv,
+            &backend,
+            &executor,
+            &budget_tool_ctx(),
+            &budget_config(Some(2.5)),
+            &mut cost,
+            tx,
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("loop must stop once the budget is spent");
+
+        assert_eq!(
+            err.to_string(),
+            "maximum budget reached ($2.5000 spent, limit $2.50)"
+        );
+        assert_eq!(cost.api_calls, 1, "no further API call may be recorded");
+        assert_eq!(conv.messages().len(), messages_before);
+        while let Some(ev) = rx.recv().await {
+            assert!(
+                !matches!(ev, Event::TurnStart { .. } | Event::MessageStart { .. }),
+                "no turn may start after the budget is spent, got {ev:?}"
+            );
+        }
     }
 
     // ─── plan-mode same-batch gate (item 4) ───
