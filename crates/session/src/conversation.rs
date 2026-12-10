@@ -1,15 +1,14 @@
-use crab_core::conversation::Conversation as CoreConversation;
 use crab_core::message::{ContentBlock, Message, Role};
 use crab_core::model::TokenUsage;
 
-/// Session-level conversation: wraps the core `Conversation` and adds
-/// session metadata (id, system prompt, context window, cumulative usage).
+/// Session conversation: message history with turn tracking plus session
+/// metadata (id, system prompt, context window, cumulative usage).
 #[derive(Debug)]
 pub struct Conversation {
     pub id: String,
     pub system_prompt: String,
-    /// Underlying core conversation (message history + turn tracking).
-    pub inner: CoreConversation,
+    messages: Vec<Message>,
+    turns: Vec<TurnRange>,
     /// Cumulative token usage across all API calls in this session.
     pub total_usage: TokenUsage,
     /// Input tokens reported by the most recent API response. This is the
@@ -23,6 +22,14 @@ pub struct Conversation {
     pub context_window: u64,
 }
 
+/// Index range of the messages belonging to one turn. A turn starts at a
+/// `User` message and extends over every message that follows it.
+#[derive(Debug, Clone, Copy)]
+struct TurnRange {
+    start: usize,
+    end: usize,
+}
+
 impl Default for Conversation {
     fn default() -> Self {
         Self::new(String::new(), String::new(), 0)
@@ -34,7 +41,8 @@ impl Conversation {
         Self {
             id,
             system_prompt,
-            inner: CoreConversation::new(),
+            messages: Vec::new(),
+            turns: Vec::new(),
             total_usage: TokenUsage::default(),
             last_input_tokens: 0,
             messages_at_last_usage: 0,
@@ -42,16 +50,25 @@ impl Conversation {
         }
     }
 
-    /// Append a message (delegates to core conversation).
-    pub fn push(&mut self, msg: Message) {
-        self.inner.push(msg);
+    /// Append a message. A `User` message starts a new turn; any other
+    /// message extends the current one.
+    pub fn push(&mut self, message: Message) {
+        if message.role == Role::User {
+            self.turns.push(TurnRange {
+                start: self.messages.len(),
+                end: self.messages.len() + 1,
+            });
+        } else if let Some(last_turn) = self.turns.last_mut() {
+            last_turn.end = self.messages.len() + 1;
+        }
+        self.messages.push(message);
     }
 
     /// Drop every message from the conversation while keeping the system
     /// prompt, id, and context window intact. Cumulative usage is preserved
     /// so `/clear` does not reset the cost accumulator.
     pub fn clear(&mut self) {
-        self.inner = CoreConversation::new();
+        self.clear_messages();
         // The prior input-token anchor referred to messages that no longer
         // exist; without resetting it, `effective_token_estimate` would keep
         // reporting the old (full) occupancy over an empty conversation.
@@ -59,19 +76,26 @@ impl Conversation {
         self.messages_at_last_usage = 0;
     }
 
+    /// Drop every message and turn, leaving usage tracking untouched. Used
+    /// by compaction to rebuild the history in place.
+    pub fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.turns.clear();
+    }
+
     /// Push a user text message.
     pub fn push_user(&mut self, text: impl Into<String>) {
-        self.inner.push(Message::user(text));
+        self.push(Message::user(text));
     }
 
     /// Push an assistant text message.
     pub fn push_assistant(&mut self, text: impl Into<String>) {
-        self.inner.push(Message::assistant(text));
+        self.push(Message::assistant(text));
     }
 
     /// Push an assistant message containing tool use blocks.
     pub fn push_assistant_tool_use(&mut self, blocks: Vec<ContentBlock>) {
-        self.inner.push(Message::new(Role::Assistant, blocks));
+        self.push(Message::new(Role::Assistant, blocks));
     }
 
     /// Push a tool result as a user message.
@@ -81,49 +105,95 @@ impl Conversation {
         content: impl Into<String>,
         is_error: bool,
     ) {
-        self.inner
-            .push(Message::tool_result(tool_use_id, content, is_error));
+        self.push(Message::tool_result(tool_use_id, content, is_error));
     }
 
     /// Access all messages as a slice.
     pub fn messages(&self) -> &[Message] {
-        self.inner.messages()
+        &self.messages
     }
 
-    /// Get the last message, if any (delegates to core).
+    /// Get the last message, if any.
     pub fn last(&self) -> Option<&Message> {
-        self.inner.last()
+        self.messages.last()
     }
 
-    /// Remove the most recent turn — the last user message and everything
-    /// after it. Undoes a cancelled prompt (delegates to core).
+    /// Remove the most recent turn — the last `User` message and everything
+    /// after it (including an empty assistant placeholder left by a cancelled
+    /// turn). Undoes a just-submitted prompt when the user cancels before the
+    /// model replied. No-op when there is no user turn to remove.
     pub fn pop_last_turn(&mut self) {
-        self.inner.pop_last_turn();
+        let Some(start) = self.messages.iter().rposition(|m| m.role == Role::User) else {
+            return;
+        };
+        self.messages.truncate(start);
+        self.turns.retain(|range| range.start < start);
     }
 
     /// Mutable access to the underlying messages vec.
     pub fn messages_mut(&mut self) -> &mut Vec<Message> {
-        self.inner.messages_mut()
+        &mut self.messages
     }
 
     /// Number of messages.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.messages.len()
     }
 
     /// Whether the conversation is empty.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.messages.is_empty()
     }
 
-    /// Number of completed turns.
+    /// Number of turns.
     pub fn turn_count(&self) -> usize {
-        self.inner.turn_count()
+        self.turns.len()
     }
 
-    /// Rough token estimate for the entire conversation (delegates to core).
+    /// Rough token estimate for the entire conversation.
     pub fn estimated_tokens(&self) -> u64 {
-        self.inner.estimated_tokens()
+        self.messages.iter().map(Message::estimated_tokens).sum()
+    }
+
+    /// Remove messages from the beginning to stay within a token budget.
+    ///
+    /// Keeps at least the most recent message. Returns the number of
+    /// messages removed.
+    pub fn truncate_to_budget(&mut self, max_tokens: u64) -> usize {
+        if self.estimated_tokens() <= max_tokens {
+            return 0;
+        }
+
+        let mut budget = max_tokens;
+        let mut keep_from = self.messages.len();
+
+        for (i, msg) in self.messages.iter().enumerate().rev() {
+            let cost = msg.estimated_tokens();
+            if budget >= cost {
+                budget -= cost;
+                keep_from = i;
+            } else {
+                break;
+            }
+        }
+
+        if keep_from == 0 {
+            return 0;
+        }
+
+        let removed = keep_from;
+        self.messages.drain(..keep_from);
+
+        self.turns.retain_mut(|range| {
+            if range.end <= removed {
+                return false;
+            }
+            range.start = range.start.saturating_sub(removed);
+            range.end -= removed;
+            true
+        });
+
+        removed
     }
 
     /// Whether the context window usage exceeds 80%, triggering compaction.
@@ -145,7 +215,7 @@ impl Conversation {
     pub fn record_usage(&mut self, usage: TokenUsage) {
         if usage.input_tokens > 0 {
             self.last_input_tokens = usage.input_tokens;
-            self.messages_at_last_usage = self.inner.len();
+            self.messages_at_last_usage = self.messages.len();
         }
         self.total_usage += usage;
     }
@@ -258,6 +328,7 @@ mod tests {
         assert!(c.system_prompt.is_empty());
         assert_eq!(c.context_window, 0);
         assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
     }
 
     #[test]
@@ -302,5 +373,153 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, Role::User);
         assert_eq!(msgs[1].role, Role::Assistant);
+    }
+
+    #[test]
+    fn assistant_before_user_starts_no_turn() {
+        let mut c = make_conv();
+        c.push_assistant("I'll help you!");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.turn_count(), 0);
+    }
+
+    #[test]
+    fn tool_result_starts_new_turn() {
+        let mut c = make_conv();
+        c.push_user("list files");
+        c.push_assistant("Sure, let me check.");
+        c.push_tool_result("t1", "file1.txt", false);
+        assert_eq!(c.turn_count(), 2);
+    }
+
+    #[test]
+    fn last_returns_most_recent() {
+        let mut c = make_conv();
+        assert!(c.last().is_none());
+        c.push_user("first");
+        assert_eq!(c.last().unwrap().text(), "first");
+        c.push_assistant("second");
+        assert_eq!(c.last().unwrap().text(), "second");
+    }
+
+    #[test]
+    fn truncate_to_budget_removes_oldest() {
+        let mut c = make_conv();
+        for i in 0..10 {
+            c.push_user(format!("Message {i} with some content"));
+            c.push_assistant(format!("Response {i}"));
+        }
+        let before = c.len();
+        let removed = c.truncate_to_budget(50);
+        assert!(removed > 0);
+        assert_eq!(c.len(), before - removed);
+        assert!(c.estimated_tokens() <= 50);
+    }
+
+    #[test]
+    fn truncate_noop_within_budget() {
+        let mut c = make_conv();
+        c.push_user("hi");
+        c.push_assistant("hello");
+        assert_eq!(c.truncate_to_budget(1_000_000), 0);
+        assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn truncate_to_budget_very_tight_keeps_last_message() {
+        let mut c = make_conv();
+        c.push_user("a");
+        c.push_assistant("b");
+        let removed = c.truncate_to_budget(1);
+        assert!(removed <= 1);
+        assert!(!c.is_empty());
+    }
+
+    #[test]
+    fn truncate_rebases_turn_ranges() {
+        let mut c = make_conv();
+        c.push_user("old question");
+        c.push_assistant("old answer");
+        c.push_user("new question");
+        c.push_assistant("new answer");
+        let last_turn_tokens: u64 = c.messages()[2..]
+            .iter()
+            .map(Message::estimated_tokens)
+            .sum();
+        assert_eq!(c.truncate_to_budget(last_turn_tokens), 2);
+        assert_eq!(c.turn_count(), 1);
+        assert_eq!(c.messages()[0].text(), "new question");
+        c.pop_last_turn();
+        assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
+    }
+
+    #[test]
+    fn clear_resets_messages_and_usage_anchor() {
+        let mut c = make_conv();
+        c.push_user("hello");
+        c.record_usage(TokenUsage {
+            input_tokens: 500,
+            ..Default::default()
+        });
+        c.clear();
+        assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
+        assert_eq!(c.last_input_tokens, 0);
+        assert_eq!(c.total_usage.input_tokens, 500);
+        c.push_user("fresh start");
+        assert_eq!(c.turn_count(), 1);
+    }
+
+    #[test]
+    fn clear_messages_keeps_usage_anchor() {
+        let mut c = make_conv();
+        c.push_user("hello");
+        c.record_usage(TokenUsage {
+            input_tokens: 500,
+            ..Default::default()
+        });
+        c.clear_messages();
+        assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
+        assert_eq!(c.last_input_tokens, 500);
+    }
+
+    #[test]
+    fn messages_mut_allows_modification() {
+        let mut c = make_conv();
+        c.push_user("hello");
+        c.messages_mut()[0] = Message::user("modified");
+        assert_eq!(c.messages()[0].text(), "modified");
+    }
+
+    #[test]
+    fn pop_last_turn_removes_trailing_user_turn() {
+        let mut c = make_conv();
+        c.push_user("first");
+        c.push_assistant("answer");
+        c.push_user("second");
+
+        c.pop_last_turn();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c.turn_count(), 1);
+        assert_eq!(c.last().unwrap().text(), "answer");
+
+        c.pop_last_turn();
+        assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
+
+        c.pop_last_turn();
+        assert!(c.is_empty());
+    }
+
+    #[test]
+    fn pop_last_turn_strips_trailing_empty_assistant() {
+        let mut c = make_conv();
+        c.push_user("hi");
+        c.push(Message::new(Role::Assistant, vec![]));
+        c.pop_last_turn();
+        assert!(c.is_empty());
+        assert_eq!(c.turn_count(), 0);
     }
 }

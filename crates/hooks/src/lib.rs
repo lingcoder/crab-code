@@ -5,8 +5,9 @@
 //! They can allow, deny, modify, or retry operations.
 
 pub mod executor;
+mod settings;
 
-pub use crab_core::hook::HookTrigger;
 pub use executor::{
     DEFAULT_HOOK_TIMEOUT_SECS, HookAction, HookContext, HookDef, HookExecutor, HookResult,
 };
+pub use settings::parse_hooks;

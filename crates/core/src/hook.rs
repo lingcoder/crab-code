@@ -2,12 +2,10 @@ use serde::{Deserialize, Serialize};
 
 /// When a hook fires relative to tool or lifecycle events.
 ///
-/// This is the canonical definition shared by configuration parsing
-/// (`crab_config`) and runtime execution (`crab_hooks`). The full Claude
-/// Code hooks event set is accepted (`PascalCase` wire names), so any
-/// CC-style hooks configuration parses unchanged. Events whose lifecycle
-/// point is not wired yet parse and register but never fire; see
-/// [`Self::is_dispatched`].
+/// The full Claude Code hooks event set is accepted (`PascalCase` wire
+/// names), so any CC-style hooks configuration parses unchanged. Events
+/// whose lifecycle point is not wired yet parse and register but never
+/// fire; see [`Self::is_dispatched`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum HookTrigger {
     /// Before a tool is invoked.

@@ -16,7 +16,8 @@ use crossterm::event::DisableBracketedPaste;
 use crossterm::execute;
 use crossterm::terminal::{LeaveAlternateScreen, disable_raw_mode};
 
-use crab_agents::{LlmBackend, SessionConfig};
+use crab_agents::SessionConfig;
+use crab_api::LlmBackend;
 
 use super::{init, repl};
 
@@ -140,10 +141,10 @@ mod tests {
                 disable_skills: false,
                 beta_headers: Vec::new(),
                 coordinator_mode: false,
-                team_mode: crab_agents::TeamMode::LeaderWorker,
+                team_mode: crab_team::TeamMode::LeaderWorker,
                 default_shell: "bash".into(),
             },
-            backend: Arc::new(LlmBackend::OpenAi(crab_agents::openai::OpenAiClient::new(
+            backend: Arc::new(LlmBackend::OpenAi(crab_api::openai::OpenAiClient::new(
                 "http://localhost:0/v1",
                 None,
             ))),

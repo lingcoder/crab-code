@@ -407,7 +407,7 @@ impl AgentRuntime {
 
         // Session-scoped read-state tracker so Read records reads and Edit/Write
         // can enforce read-before-edit and detect out-of-band changes.
-        let (record_read, read_state) = crab_core::tool::new_read_state_tracker();
+        let (record_read, read_state) = crab_tools::read_state::new_read_state_tracker();
 
         let team_mode = config.session_config.team_mode;
         let job_registry = Arc::new(std::sync::Mutex::new(crab_core::job::JobRegistry::new()));
@@ -427,9 +427,6 @@ impl AgentRuntime {
             nested_memory_triggers: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
         };
 
-        // Build the hook executor from user settings. The on-disk format is
-        // `crab_config::hooks::Hook`; map it to `crab_hooks::HookDef` so the
-        // engine's hook branches fire on real user-configured commands.
         // System prompt (with AGENTS.md/CLAUDE.md instructions) is fully
         // assembled by this point.
         if let Some(hooks) = &hook_executor {
@@ -441,7 +438,7 @@ impl AgentRuntime {
                     ..crab_hooks::HookContext::default()
                 };
                 if let Err(e) = hooks
-                    .run(crab_hooks::HookTrigger::InstructionsLoaded, &ctx)
+                    .run(crab_core::hook::HookTrigger::InstructionsLoaded, &ctx)
                     .await
                 {
                     tracing::warn!(error = %e, "InstructionsLoaded hook failed");
@@ -825,7 +822,7 @@ impl AgentRuntime {
 
         self.conversation.clear();
         if !summary_text.is_empty() {
-            let prefix = crate::COMPACT_HEURISTIC_USER_PREFIX;
+            let prefix = crab_session::COMPACT_HEURISTIC_USER_PREFIX;
             self.conversation
                 .push_user(format!("{prefix}\n\n{summary_text}"));
         }
@@ -920,7 +917,7 @@ impl AgentRuntime {
     /// Fire a lifecycle hook in the background (fire-and-forget).
     pub fn fire_lifecycle_hook(
         &self,
-        trigger: crab_hooks::HookTrigger,
+        trigger: crab_core::hook::HookTrigger,
         session_id: Option<&str>,
         working_dir: Option<&Path>,
     ) {
@@ -964,7 +961,10 @@ impl AgentRuntime {
             transcript_path: None,
         };
         tokio::spawn(async move {
-            if let Err(e) = hooks.run(crab_hooks::HookTrigger::FileChanged, &ctx).await {
+            if let Err(e) = hooks
+                .run(crab_core::hook::HookTrigger::FileChanged, &ctx)
+                .await
+            {
                 tracing::warn!(error = %e, "file_changed hook failed");
             }
         });
@@ -981,7 +981,10 @@ impl AgentRuntime {
             ..crab_hooks::HookContext::default()
         };
         tokio::spawn(async move {
-            if let Err(e) = hooks.run(crab_hooks::HookTrigger::ConfigChange, &ctx).await {
+            if let Err(e) = hooks
+                .run(crab_core::hook::HookTrigger::ConfigChange, &ctx)
+                .await
+            {
                 tracing::warn!(error = %e, "config_change hook failed");
             }
         });
@@ -1017,7 +1020,10 @@ impl AgentRuntime {
                     session_id,
                     transcript_path: None,
                 };
-                if let Err(e) = hooks.run(crab_hooks::HookTrigger::Notification, &ctx).await {
+                if let Err(e) = hooks
+                    .run(crab_core::hook::HookTrigger::Notification, &ctx)
+                    .await
+                {
                     tracing::warn!(error = %e, "notification hook failed");
                 }
             });
@@ -1220,8 +1226,7 @@ impl AgentRuntime {
 ///
 /// Returns `None` when hooks are disabled, the value is absent, or it
 /// contains no usable hook definitions. The on-disk schema is the CC hooks
-/// shape parsed by `crab_config::hooks::parse_hooks`; each flattened
-/// `Hook` maps 1:1 onto the engine-facing `crab_hooks::HookDef`.
+/// shape parsed by [`crab_hooks::parse_hooks`].
 pub fn build_hook_executor(
     hooks: Option<&serde_json::Value>,
     disable_hooks: bool,
@@ -1230,25 +1235,16 @@ pub fn build_hook_executor(
         return None;
     }
     let value = hooks?;
-    let parsed = match crab_config::hooks::parse_hooks(value) {
-        Ok(parsed) => parsed,
+    let defs = match crab_hooks::parse_hooks(value) {
+        Ok(defs) => defs,
         Err(e) => {
             tracing::warn!(error = %e, "failed to parse hooks from settings; hooks disabled");
             return None;
         }
     };
-    if parsed.is_empty() {
+    if defs.is_empty() {
         return None;
     }
-    let defs: Vec<crab_hooks::HookDef> = parsed
-        .into_iter()
-        .map(|h| crab_hooks::HookDef {
-            trigger: h.trigger,
-            command: h.command,
-            timeout_secs: h.timeout_secs,
-            matcher: h.matcher,
-        })
-        .collect();
     Some(Arc::new(crab_hooks::HookExecutor::with_hooks(defs)))
 }
 
@@ -1439,7 +1435,7 @@ mod tests {
     }
 
     #[test]
-    fn build_hook_executor_maps_config_hooks() {
+    fn build_hook_executor_from_settings_hooks() {
         let hooks = serde_json::json!({
             "PreToolUse": [
                 {"matcher": "bash", "hooks": [{"type": "command", "command": "check", "timeout": 3}]}

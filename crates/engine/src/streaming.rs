@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use crab_api::streaming::CompletedToolBlock;
 use crab_core::event::Event;
+use crab_core::hook::HookTrigger;
 use crab_core::permission::PermissionDecision;
 use crab_core::tool::{ToolContext, ToolOutput};
-use crab_hooks::{HookExecutor, HookTrigger};
+use crab_hooks::HookExecutor;
 use crab_tools::executor::apply_result_budget;
 use crab_tools::permission::check_permission;
 use crab_tools::registry::ToolRegistry;
@@ -492,7 +493,8 @@ mod tests {
 
     #[tokio::test]
     async fn spawn_if_eligible_defers_tool_with_pre_hook() {
-        use crab_hooks::{HookDef, HookExecutor, HookTrigger};
+        use crab_core::hook::HookTrigger;
+        use crab_hooks::{HookDef, HookExecutor};
 
         let registry = make_registry(TestTool {
             name: "reader",

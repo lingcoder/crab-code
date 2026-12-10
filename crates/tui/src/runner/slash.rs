@@ -6,8 +6,9 @@
 //! variants into concrete state mutations on the [`App`].
 
 use crab_agents::runtime::AgentRuntime;
-use crab_agents::{DefaultShell, ToolRegistry};
 use crab_commands::{CommandContext, CommandEffect, CommandRegistry, CommandResult, CostSnapshot};
+use crab_config::DefaultShell;
+use crab_tools::registry::ToolRegistry;
 
 use crate::app::{App, ChatMessage};
 use crate::components::autocomplete::CommandInfo;
@@ -220,7 +221,7 @@ pub(super) async fn apply_command_effect(
         }
 
         CommandEffect::SetEffort(level) => {
-            if let Ok(effort) = level.parse::<crab_agents::EffortLevel>() {
+            if let Ok(effort) = level.parse::<crab_config::effort::EffortLevel>() {
                 rt.loop_config_mut().effort = Some(effort);
                 app.push_system_message(format!("Effort level set to {level}"));
             } else {

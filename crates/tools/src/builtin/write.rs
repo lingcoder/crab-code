@@ -256,7 +256,7 @@ mod tests {
     }
 
     fn gated_ctx() -> ToolContext {
-        let (record_read, read_state) = crab_core::tool::new_read_state_tracker();
+        let (record_read, read_state) = crate::read_state::new_read_state_tracker();
         let mut ctx = test_ctx();
         ctx.ext.record_read = Some(record_read);
         ctx.ext.read_state = Some(read_state);

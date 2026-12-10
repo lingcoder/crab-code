@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crab_api::LlmBackend;
 use crab_api::rate_limit::RetryPolicy;
+use crab_config::effort::EffortLevel;
 use crab_core::event::Event;
 use crab_core::model::ModelId;
 use crab_core::query::QuerySource;
@@ -24,14 +25,12 @@ use crab_tools::executor::ToolExecutor;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub mod effort;
 #[path = "loop.rs"]
 pub mod query_loop;
 pub mod stop_hooks;
 pub mod streaming;
 pub mod tool_orchestration;
 
-pub use effort::{EffortLevel, ThinkingMode};
 pub use query_loop::query_loop;
 pub use stop_hooks::{StopConditions, StopReason};
 pub use streaming::StreamingToolExecutor;

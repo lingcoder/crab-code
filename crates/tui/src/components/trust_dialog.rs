@@ -57,9 +57,10 @@ impl TrustContext {
             .and_then(|v| v.as_object())
             .map_or_default(|obj| obj.keys().cloned().collect());
 
-        let hook_count = merged.hooks.as_ref().map_or(0, |v| {
-            crab_config::hooks::parse_hooks(v).map_or(0, |h| h.len())
-        });
+        let hook_count = merged
+            .hooks
+            .as_ref()
+            .map_or(0, |v| crab_hooks::parse_hooks(v).map_or(0, |h| h.len()));
 
         let env_vars = merged
             .env

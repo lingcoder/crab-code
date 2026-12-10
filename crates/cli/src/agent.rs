@@ -34,23 +34,21 @@ fn coordinator_mode_from(lookup: impl Fn(&str) -> Option<String>) -> bool {
 /// the Coordinator gate). `CRAB_TEAM_MODE=peer-to-peer` lets teammates address
 /// each other; anything else keeps the `LeaderWorker` default, where teammates
 /// answer the main agent only.
-pub fn team_mode_from_env() -> crab_agents::TeamMode {
+pub fn team_mode_from_env() -> crab_team::TeamMode {
     team_mode_from(|k| std::env::var(k).ok())
 }
 
-fn team_mode_from(lookup: impl Fn(&str) -> Option<String>) -> crab_agents::TeamMode {
+fn team_mode_from(lookup: impl Fn(&str) -> Option<String>) -> crab_team::TeamMode {
     match lookup("CRAB_TEAM_MODE").as_deref().map(str::trim) {
-        Some("peer-to-peer" | "peer_to_peer" | "p2p" | "swarm") => {
-            crab_agents::TeamMode::PeerToPeer
-        }
+        Some("peer-to-peer" | "peer_to_peer" | "p2p" | "swarm") => crab_team::TeamMode::PeerToPeer,
         Some(other) if !other.is_empty() && other != "leader-worker" => {
             tracing::warn!(
                 value = other,
                 "unrecognised CRAB_TEAM_MODE; falling back to leader-worker"
             );
-            crab_agents::TeamMode::LeaderWorker
+            crab_team::TeamMode::LeaderWorker
         }
-        _ => crab_agents::TeamMode::LeaderWorker,
+        _ => crab_team::TeamMode::LeaderWorker,
     }
 }
 
@@ -429,13 +427,13 @@ pub async fn run(cli: &Cli, resume_session_id: Option<String>) -> anyhow::Result
     let effort = cli.effort.as_deref().map(str::to_lowercase);
     let thinking_mode = cli.thinking.as_deref().map(str::to_lowercase);
 
-    // Validate effort if provided
     if let Some(ref e) = effort {
-        crab_config::effort::validate_effort(e).map_err(|msg| anyhow::anyhow!(msg))?;
+        e.parse::<crab_config::effort::EffortLevel>()
+            .map_err(|msg| anyhow::anyhow!("--effort: {msg}"))?;
     }
-    // Validate thinking if provided
     if let Some(ref t) = thinking_mode {
-        crab_config::effort::validate_thinking(t).map_err(|msg| anyhow::anyhow!(msg))?;
+        t.parse::<crab_config::effort::ThinkingMode>()
+            .map_err(|msg| anyhow::anyhow!("--thinking: {msg}"))?;
     }
 
     // --bare skips memory
@@ -792,7 +790,7 @@ mod tests {
 
     #[test]
     fn team_mode_defaults_to_leader_worker() {
-        use crab_agents::TeamMode;
+        use crab_team::TeamMode;
         assert_eq!(team_mode_from(|_| None), TeamMode::LeaderWorker);
         assert_eq!(
             team_mode_from(|k| (k == "CRAB_TEAM_MODE").then(String::new)),
@@ -806,7 +804,7 @@ mod tests {
 
     #[test]
     fn team_mode_recognises_the_swarm_spellings() {
-        use crab_agents::TeamMode;
+        use crab_team::TeamMode;
         for v in ["peer-to-peer", "peer_to_peer", "p2p", "swarm", "  swarm  "] {
             assert_eq!(
                 team_mode_from(|k| (k == "CRAB_TEAM_MODE").then(|| v.into())),
@@ -818,7 +816,7 @@ mod tests {
 
     #[test]
     fn an_unrecognised_team_mode_falls_back_rather_than_failing() {
-        use crab_agents::TeamMode;
+        use crab_team::TeamMode;
         assert_eq!(
             team_mode_from(|k| (k == "CRAB_TEAM_MODE").then(|| "nonsense".into())),
             TeamMode::LeaderWorker

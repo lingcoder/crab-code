@@ -4,10 +4,9 @@ use crate::builtin::bash::BASH_TOOL_NAME;
 use crate::builtin::edit::EDIT_TOOL_NAME;
 use crate::builtin::notebook::NOTEBOOK_EDIT_TOOL_NAME;
 use crate::builtin::write::WRITE_TOOL_NAME;
+use crate::path_validator::{PathPermission, PathValidator};
 use crab_core::permission::auto_mode::{AutoModeClassifier, RiskLevel};
-use crab_core::permission::{
-    PathPermission, PathValidator, PermissionDecision, PermissionMode, PermissionPolicy,
-};
+use crab_core::permission::{PermissionDecision, PermissionMode, PermissionPolicy};
 use crab_core::tool::ToolSource;
 
 /// Dangerous command patterns detected in bash input.
@@ -248,7 +247,8 @@ fn check_read_confinement(input: &serde_json::Value, working_dir: &Path) -> Perm
     };
 
     let validator = PathValidator::new(working_dir);
-    let expanded = PathValidator::expand_permission_path(path_str, working_dir);
+    let home = crab_utils::path::home_dir();
+    let expanded = PathValidator::expand_permission_path(path_str, working_dir, home.as_deref());
     match validator.is_path_allowed(&expanded) {
         PathPermission::Allowed => PermissionDecision::Allow,
         PathPermission::OutsideWorkDir => PermissionDecision::AskUser(format!(
@@ -599,6 +599,33 @@ mod tests {
             "out-of-tree read should prompt, got {result:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_through_symlink_escaping_working_dir_prompts() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let secret = root.path().join("secret.txt");
+        std::fs::write(&secret, "s").unwrap();
+        let link = work.join("innocent.txt");
+        if !crate::test_support::try_symlink_file(&secret, &link) {
+            return;
+        }
+
+        let p = policy(PermissionMode::Default);
+        let result = check_permission(
+            &p,
+            "Read",
+            &ToolSource::BuiltIn,
+            true,
+            &json!({"file_path": link.to_str().unwrap()}),
+            &work,
+        );
+        assert!(
+            matches!(&result, PermissionDecision::AskUser(msg) if msg.contains("symlink")),
+            "symlink escape should prompt with the symlink reason, got {result:?}"
+        );
     }
 
     #[test]

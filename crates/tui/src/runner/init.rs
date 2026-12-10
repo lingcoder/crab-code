@@ -14,8 +14,8 @@ use crossterm::terminal::{LeaveAlternateScreen, disable_raw_mode, enable_raw_mod
 use ratatui::backend::CrosstermBackend;
 use tokio::sync::mpsc;
 
-use crab_agents::LlmBackend;
 use crab_agents::runtime::{AgentRuntime, RuntimeInitConfig, RuntimeInitMeta};
+use crab_api::LlmBackend;
 use crab_core::event::Event;
 
 use crate::app::App;

@@ -430,7 +430,7 @@ impl TeamRunner {
         fire_task_hook(
             self.hook_executor.as_ref(),
             id,
-            crab_hooks::HookTrigger::TaskCreated,
+            crab_core::hook::HookTrigger::TaskCreated,
         );
     }
 

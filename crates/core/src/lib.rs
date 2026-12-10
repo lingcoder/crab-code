@@ -4,7 +4,6 @@ pub mod result;
 pub use error::{ApiErrorKind, Error};
 pub use result::Result;
 
-pub mod conversation;
 pub mod event;
 pub mod hook;
 pub mod job;

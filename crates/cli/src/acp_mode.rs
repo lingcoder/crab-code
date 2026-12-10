@@ -120,7 +120,7 @@ impl CrabAgentHandler {
             disable_skills: true,
             beta_headers: Vec::new(),
             coordinator_mode: false,
-            team_mode: crab_agents::TeamMode::LeaderWorker,
+            team_mode: crab_team::TeamMode::LeaderWorker,
             default_shell: "bash".into(),
         }
     }
