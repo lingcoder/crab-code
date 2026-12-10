@@ -158,14 +158,12 @@ fn extract_skill_fields(yaml: &serde_json::Value) -> crab_core::Result<Skill> {
     let description = str_field(yaml, "description").unwrap_or_default();
 
     // Aliases: comma-separated string.
-    let aliases = str_field(yaml, "aliases")
-        .map(|s| {
-            s.split(',')
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let aliases = str_field(yaml, "aliases").map_or_default(|s| {
+        s.split(',')
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect()
+    });
 
     // Trigger: nested object with `type` + `name`/`regex`.
     let trigger = parse_trigger(yaml);
@@ -178,13 +176,12 @@ fn extract_skill_fields(yaml: &serde_json::Value) -> crab_core::Result<Skill> {
     // Access control.
     let allowed_tools = str_field(yaml, "allowed-tools")
         .or_else(|| str_field(yaml, "allowed_tools"))
-        .map(|s| {
+        .map_or_default(|s| {
             s.split(',')
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let model = str_field(yaml, "model");
     let disable_model_invocation = bool_field(yaml, "disable-model-invocation")
         .or_else(|| bool_field(yaml, "disable_model_invocation"))
@@ -194,12 +191,10 @@ fn extract_skill_fields(yaml: &serde_json::Value) -> crab_core::Result<Skill> {
         .unwrap_or(true);
 
     // Execution context.
-    let context = str_field(yaml, "context")
-        .map(|s| match s.as_str() {
-            "fork" => SkillContext::Fork,
-            _ => SkillContext::Inline,
-        })
-        .unwrap_or_default();
+    let context = str_field(yaml, "context").map_or_default(|s| match s.as_str() {
+        "fork" => SkillContext::Fork,
+        _ => SkillContext::Inline,
+    });
     let agent = str_field(yaml, "agent");
     let effort = str_field(yaml, "effort");
 

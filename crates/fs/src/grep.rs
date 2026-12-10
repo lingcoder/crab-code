@@ -114,8 +114,7 @@ pub fn search(opts: &GrepOptions) -> crab_core::Result<Vec<GrepMatch>> {
             if let Some(ref glob) = file_glob {
                 let name = path
                     .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|n| n.to_string_lossy().to_string());
                 if !glob.is_match(&name) {
                     continue;
                 }

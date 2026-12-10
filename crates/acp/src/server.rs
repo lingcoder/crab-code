@@ -12,14 +12,15 @@
 use std::sync::Arc;
 
 use agent_client_protocol as sdk;
-use sdk::schema::v1::{
-    AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, Implementation,
-    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
-    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+use sdk::v1::schema::{
+    AuthenticateRequest, AuthenticateResponse, CancelNotification, ClientNotification,
+    ContentBlock, Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest,
+    LoadSessionResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
     SetSessionModeResponse, StopReason,
 };
-use sdk::{Agent, Client, ConnectionTo, Responder};
+use sdk::v1::{ConnectionTo, Responder};
+use sdk::{Agent, Client};
 use tokio::sync::mpsc;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
@@ -74,9 +75,9 @@ impl<H: AgentHandler> AcpServer<H> {
 /// Construct a fully-configured ACP agent builder over the shared state.
 fn build_agent<H: AgentHandler>(
     state: Arc<ServerState<H>>,
-) -> sdk::Builder<Agent, impl sdk::HandleDispatchFrom<Client> + 'static> {
+) -> sdk::v1::Builder<Agent, impl sdk::HandleDispatchFrom<Client> + 'static> {
     Agent
-        .builder()
+        .v1()
         .name("crab")
         // ── initialize ──────────────────────────────────────────────
         .on_receive_request(
@@ -162,9 +163,7 @@ fn build_agent<H: AgentHandler>(
         )
         // ── ext_notification (via ClientNotification enum) ──────────
         .on_receive_notification(
-            async move |_notif: sdk::schema::v1::ClientNotification, _cx: ConnectionTo<Client>| {
-                Ok(())
-            },
+            async move |_notif: ClientNotification, _cx: ConnectionTo<Client>| Ok(()),
             sdk::on_receive_notification!(),
         )
 }
@@ -237,7 +236,7 @@ fn flatten_prompt_blocks(blocks: &[ContentBlock]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sdk::schema::v1::TextContent;
+    use sdk::v1::schema::TextContent;
 
     #[test]
     fn flatten_joins_text_blocks_with_newlines() {

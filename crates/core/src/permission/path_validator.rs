@@ -89,10 +89,7 @@ fn contains_shell_expansion(path: &str) -> bool {
         }
     }
     // Zsh equals expansion: =cmd
-    if path.starts_with('=') && path.len() > 1 && path.as_bytes()[1].is_ascii_alphabetic() {
-        return true;
-    }
-    false
+    path.starts_with('=') && path.len() > 1 && path.as_bytes()[1].is_ascii_alphabetic()
 }
 
 /// Check whether a path looks like a UNC path (`\\server\share` or `//server/share`).

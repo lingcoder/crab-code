@@ -92,10 +92,7 @@ impl CompactionTrigger {
             }
         }
         // Message count check
-        if self.max_messages > 0 && conversation.len() > self.max_messages {
-            return true;
-        }
-        false
+        self.max_messages > 0 && conversation.len() > self.max_messages
     }
 }
 

@@ -51,8 +51,7 @@ impl GitContext {
             working_dir,
             &["log", "--oneline", "-n", "5", "--no-decorate"],
         )
-        .map(|output| output.lines().map(String::from).collect::<Vec<_>>())
-        .unwrap_or_default();
+        .map_or_default(|output| output.lines().map(String::from).collect::<Vec<_>>());
 
         Some(Self {
             branch_name,

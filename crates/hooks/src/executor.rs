@@ -271,8 +271,7 @@ async fn run_one_hook(hook: &HookDef, ctx: &HookContext, payload: &str) -> HookO
     let project_dir = ctx
         .working_dir
         .as_ref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+        .map_or_default(|p| p.display().to_string());
     let env = vec![
         ("CRAB_PROJECT_DIR".to_string(), project_dir.clone()),
         // CC scripts reference $CLAUDE_PROJECT_DIR in hook commands; export
@@ -555,7 +554,7 @@ fn build_stdin_payload(trigger: HookTrigger, ctx: &HookContext) -> serde_json::V
     let mut payload = serde_json::json!({
         "hook_event_name": trigger.event_name(),
         "session_id": ctx.session_id.clone().unwrap_or_default(),
-        "cwd": ctx.working_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+        "cwd": ctx.working_dir.as_ref().map_or_default(|p| p.display().to_string()),
     });
     let obj = payload.as_object_mut().expect("payload is an object");
 

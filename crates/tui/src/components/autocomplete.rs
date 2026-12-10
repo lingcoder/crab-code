@@ -310,7 +310,7 @@ impl AutoComplete {
             } else if let Some(last_sep) = token.rfind(['/', '\\']) {
                 format!("{}{name}", &token[..=last_sep])
             } else {
-                name.clone()
+                name
             };
 
             self.candidates.push(Completion {

@@ -1,11 +1,12 @@
 //! Forward crab engine events to the ACP client as session
 //! notifications.
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::Client;
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{
     AgentNotification, ContentBlock, ContentChunk, SessionId, SessionNotification, SessionUpdate,
     TextContent,
 };
-use agent_client_protocol::{Client, ConnectionTo};
 use crab_core::event::{Event, TOOL_ARG_INDEX_BASE};
 use tokio::sync::mpsc;
 

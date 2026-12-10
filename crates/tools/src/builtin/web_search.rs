@@ -365,14 +365,11 @@ impl Tool for WebSearchTool {
 
 /// Parse a JSON array of strings into a `Vec<String>`.
 fn parse_string_array(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
+    value.as_array().map_or_default(|arr| {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    })
 }
 
 /// Attempt to search via a configured search API or `DuckDuckGo` fallback.

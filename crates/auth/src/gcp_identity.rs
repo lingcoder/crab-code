@@ -380,12 +380,11 @@ fn parse_credential_source(value: &serde_json::Value) -> Option<CredentialSource
         let headers = value
             .get("headers")
             .and_then(|v| v.as_object())
-            .map(|obj| {
+            .map_or_default(|obj| {
                 obj.iter()
                     .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
 
         return Some(CredentialSource::Url {
             url: url.to_string(),

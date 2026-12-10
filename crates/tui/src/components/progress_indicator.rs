@@ -232,8 +232,7 @@ impl Widget for ProgressBarWidget<'_> {
         let eta_text = if style.show_eta {
             self.bar
                 .eta_seconds
-                .map(|s| format!(" ETA {s}s"))
-                .unwrap_or_default()
+                .map_or_default(|s| format!(" ETA {s}s"))
         } else {
             String::new()
         };
