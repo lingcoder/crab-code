@@ -187,7 +187,7 @@ pub struct Cli {
     pub max_turns: Option<u32>,
 
     /// Maximum spend in USD in print mode.
-    #[arg(long = "max-budget-usd")]
+    #[arg(long = "max-budget-usd", value_parser = parse_budget_usd)]
     pub max_budget_usd: Option<f64>,
 
     /// Fallback model to use when the primary model is overloaded.
@@ -356,6 +356,17 @@ impl Cli {
         } else {
             self.output_format
         }
+    }
+}
+
+fn parse_budget_usd(raw: &str) -> Result<f64, String> {
+    let value: f64 = raw
+        .parse()
+        .map_err(|e| format!("invalid USD amount: {e}"))?;
+    if value.is_finite() && value >= 0.0 {
+        Ok(value)
+    } else {
+        Err("must be a finite, non-negative USD amount".into())
     }
 }
 
@@ -719,6 +730,17 @@ mod tests {
     fn cli_parses_max_budget_usd() {
         let cli = Cli::try_parse_from(["crab", "--max-budget-usd", "5.50", "hello"]).unwrap();
         assert!((cli.max_budget_usd.unwrap() - 5.50).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cli_rejects_invalid_max_budget_usd() {
+        for bad in ["-1", "nan", "inf", "abc"] {
+            let arg = format!("--max-budget-usd={bad}");
+            assert!(
+                Cli::try_parse_from(["crab", arg.as_str(), "hello"]).is_err(),
+                "{bad} should be rejected"
+            );
+        }
     }
 
     #[test]

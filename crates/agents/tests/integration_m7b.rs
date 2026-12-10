@@ -569,6 +569,7 @@ fn query_config_is_cloneable() {
         session_id: None,
         effort: None,
         fallback_model: None,
+        max_budget_usd: None,
         plan_model: None,
         source: crab_core::query::QuerySource::Repl,
         compaction_client: None,

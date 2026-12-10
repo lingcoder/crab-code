@@ -479,6 +479,7 @@ impl AgentRuntime {
             session_id: Some(session_id),
             effort: None,
             fallback_model: config.session_config.fallback_model.map(ModelId::from),
+            max_budget_usd: None,
             plan_model: None,
             source: crab_core::query::QuerySource::Repl,
             compaction_client: compaction_client.clone(),
