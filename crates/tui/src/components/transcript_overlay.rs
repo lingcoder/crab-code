@@ -152,7 +152,7 @@ impl Overlay for TranscriptOverlay {
                 self.clamp_scroll();
                 OverlayAction::Consumed
             }
-            KeyCode::Char('k') | KeyCode::Up => {
+            KeyCode::Char('k') | KeyCode::Up if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.scroll_top = self.scroll_top.saturating_sub(1);
                 OverlayAction::Consumed
             }

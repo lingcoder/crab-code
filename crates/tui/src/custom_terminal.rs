@@ -88,6 +88,7 @@ where
     pub last_known_screen_size: Size,
     pub last_known_cursor_pos: Position,
     visible_history_rows: u16,
+    pub(crate) alt_saved_viewport: Option<Rect>,
 }
 
 impl<B> Drop for Terminal<B>
@@ -122,7 +123,12 @@ where
             last_known_screen_size: screen_size,
             last_known_cursor_pos: cursor_pos,
             visible_history_rows: 0,
+            alt_saved_viewport: None,
         })
+    }
+
+    pub const fn is_alt_screen_active(&self) -> bool {
+        self.alt_saved_viewport.is_some()
     }
 
     pub fn get_frame(&mut self) -> Frame<'_> {

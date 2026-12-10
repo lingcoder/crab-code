@@ -35,6 +35,22 @@ pub fn cell_from_chat_message(msg: &crate::app::ChatMessage) -> Box<dyn HistoryC
             tool_name,
             output,
             is_error,
+            ..
+        } if *is_error && crab_tools::executor::is_user_rejection_text(output) => {
+            let name = if tool_name.is_empty() {
+                "Tool"
+            } else {
+                tool_name
+            };
+            Box::new(cells::ToolRejectedCell::new(
+                format!("{name} rejected"),
+                None,
+            ))
+        }
+        ChatMessage::ToolResult {
+            tool_name,
+            output,
+            is_error,
             display,
             collapsed,
             is_read_only: _,
@@ -113,6 +129,51 @@ pub fn cell_from_chat_message(msg: &crate::app::ChatMessage) -> Box<dyn HistoryC
 mod tests {
     use super::*;
     use crate::app::ChatMessage;
+
+    fn rendered_text(msg: &ChatMessage) -> String {
+        cell_from_chat_message(msg)
+            .display_lines(120)
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn restored_rejection_result_renders_short_line() {
+        let text = rendered_text(&ChatMessage::ToolResult {
+            tool_name: "Bash".into(),
+            output: format!(
+                "{}\n\nUser feedback: no",
+                crab_tools::executor::REJECT_MESSAGE
+            ),
+            is_error: true,
+            display: None,
+            collapsed: false,
+            is_read_only: false,
+        });
+        assert!(text.contains("Bash rejected"), "{text}");
+        assert!(!text.contains("STOP"), "{text}");
+        assert!(!text.contains("doesn't want to proceed"), "{text}");
+    }
+
+    #[test]
+    fn ordinary_error_result_still_renders_output() {
+        let text = rendered_text(&ChatMessage::ToolResult {
+            tool_name: "Bash".into(),
+            output: "permission denied: /etc".into(),
+            is_error: true,
+            display: None,
+            collapsed: false,
+            is_read_only: false,
+        });
+        assert!(text.contains("permission denied"), "{text}");
+    }
 
     #[test]
     fn adapter_covers_all_variants() {

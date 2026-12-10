@@ -6,7 +6,7 @@
 //! straight from the runtime's roster snapshot and the shared work queue, so
 //! this overlay defines no member or task model of its own.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -379,7 +379,7 @@ impl Overlay for TeamBrowserOverlay {
                 self.selected = 0;
                 OverlayAction::Consumed
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.selected = self.selected.saturating_sub(1);
                 OverlayAction::Consumed
             }

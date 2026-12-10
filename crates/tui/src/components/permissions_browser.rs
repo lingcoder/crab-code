@@ -5,7 +5,7 @@
 //! the main chat view (`CyclePermissionMode`), and grants are populated as
 //! users answer permission prompts with "Yes, and don't ask again".
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -147,7 +147,7 @@ impl Overlay for PermissionsBrowserOverlay {
                 self.scroll = self.scroll.saturating_add(1);
                 OverlayAction::Consumed
             }
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.scroll = self.scroll.saturating_sub(1);
                 OverlayAction::Consumed
             }

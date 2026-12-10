@@ -105,7 +105,34 @@ pub fn detect_background(timeout: Duration) -> Detection {
     if cfg!(windows) {
         return Detection::Unknown;
     }
-    detect_with_io(timeout, std::io::stdout(), std::io::stdin())
+    detect_with_io(timeout, std::io::stdout(), TimedStdin)
+}
+
+/// Stdin reader whose `read` gives up once the probe deadline passes.
+///
+/// A bare `stdin().read()` blocks until a byte arrives, so a terminal that
+/// ignores OSC 11 (tmux, many Linux terminals) would stall startup until the
+/// user pressed a key. Polling first bounds every read by the remaining
+/// window; on expiry it reports EOF, which ends the probe as `Unknown`.
+struct TimedStdin;
+
+impl Read for TimedStdin {
+    #[cfg(unix)]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let stdin = std::io::stdin();
+        let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+        let wait = Timespec::try_from(DEFAULT_TIMEOUT).map_err(std::io::Error::other)?;
+        if poll(&mut fds, Some(&wait))? == 0 {
+            return Ok(0);
+        }
+        stdin.lock().read(buf)
+    }
+
+    #[cfg(not(unix))]
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
 }
 
 /// Inner entry point split for testability.

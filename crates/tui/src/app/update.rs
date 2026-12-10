@@ -378,6 +378,19 @@ impl App {
                     }
                     return AppAction::None;
                 }
+                Action::ScrollHome if self.state != AppState::Confirming => {
+                    let width = self.last_render_width.max(1);
+                    self.content_scroll =
+                        crate::history::messages_total_lines(&self.messages, width);
+                    self.scroll_anchor = Some(0);
+                    return AppAction::None;
+                }
+                Action::ScrollEnd if self.state != AppState::Confirming => {
+                    self.content_scroll = 0;
+                    self.scroll_anchor = None;
+                    self.unseen_message_count = 0;
+                    return AppAction::None;
+                }
                 Action::ToggleFold if self.state != AppState::Confirming => {
                     self.tool_outputs.toggle_selected();
                     self.toggle_last_tool_result_collapsed();
@@ -468,6 +481,20 @@ impl App {
                 }
                 Action::Undo if self.state != AppState::Confirming => {
                     self.input.undo();
+                    return AppAction::None;
+                }
+                Action::Redo if self.state != AppState::Confirming => {
+                    self.input.redo();
+                    return AppAction::None;
+                }
+                Action::OpenCommandPalette if self.state != AppState::Confirming => {
+                    // The palette is a launcher: it replaces whatever overlay
+                    // the chord was typed over instead of stacking on it.
+                    self.overlay_stack.pop();
+                    let overlay = crate::components::command_palette::CommandPaletteOverlay::new(
+                        self.autocomplete.commands().to_vec(),
+                    );
+                    self.overlay_stack.push(Box::new(overlay));
                     return AppAction::None;
                 }
                 Action::KillAgents if self.state != AppState::Confirming => {
@@ -617,6 +644,12 @@ impl App {
             }
         }
 
+        // An open overlay owns the keyboard: keys it passed through that did
+        // not resolve to an action must not leak into the input box.
+        if !self.overlay_stack.is_empty() {
+            return AppAction::None;
+        }
+
         // Ctrl+F activates in-conversation search
         if key.code == KeyCode::Char('f')
             && key.modifiers == KeyModifiers::CONTROL
@@ -693,12 +726,17 @@ impl App {
                             return AppAction::None;
                         }
                         KeyCode::Enter => {
+                            let text = self.input.text();
+                            let (_, col) = self.input.cursor();
+                            let is_slash = AutoComplete::detect_context(&text, col)
+                                == crate::components::autocomplete::CompletionContext::SlashCommand;
                             if let Some((token, replacement)) = self.autocomplete.accept() {
-                                let text = self.input.text();
                                 let new_text = text.replacen(&token, &replacement, 1);
                                 self.input.set_text(&new_text);
                             }
-                            return AppAction::None;
+                            if !is_slash {
+                                return AppAction::None;
+                            }
                         }
                         KeyCode::Esc => {
                             self.autocomplete.dismiss();
@@ -727,14 +765,7 @@ impl App {
                 if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT) {
                     if !self.input.is_empty() {
                         let text = self.input.submit();
-                        let expanded = self.expand_paste_refs(&text);
-                        // History + transcript keep the collapsed token; the
-                        // turn receives the expanded full content.
-                        self.input_history_list.push(text.clone());
-                        self.messages.push(ChatMessage::User { text });
-                        self.state = AppState::Processing;
-                        self.spinner.start_with_random_verb();
-                        return AppAction::Submit(expanded);
+                        return self.submit_line(text);
                     }
                     return AppAction::None;
                 }
@@ -745,12 +776,7 @@ impl App {
                         VimAction::Submit => {
                             if !self.input.is_empty() {
                                 let text = self.input.submit();
-                                let expanded = self.expand_paste_refs(&text);
-                                self.input_history_list.push(text.clone());
-                                self.messages.push(ChatMessage::User { text });
-                                self.state = AppState::Processing;
-                                self.spinner.start_with_random_verb();
-                                return AppAction::Submit(expanded);
+                                return self.submit_line(text);
                             }
                         }
                         VimAction::Ignored => {
@@ -835,24 +861,84 @@ impl App {
         if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT) {
             if !self.input.is_empty() {
                 let text = self.input.submit();
-                let expanded = self.expand_paste_refs(&text);
-                self.input_history_list.push(text);
-                self.command_queue.push(expanded);
-                // Abort only when every in-flight tool is interruptible; the
-                // runner then dequeues this message immediately instead of
-                // after the turn finishes on its own.
-                if !self.active_tools.is_empty()
-                    && self.active_tools.values().all(|t| t.interruptible)
-                {
-                    return AppAction::InterruptProcessing;
-                }
-                self.notifications
-                    .info(format!("Queued ({} pending)", self.command_queue.len()));
+                return self.queue_line(text);
             }
             return AppAction::None;
         }
         self.input.handle_key(key);
         self.note_input_keystroke();
+        AppAction::None
+    }
+
+    /// Close out a tool call the user declined at the permission prompt. The
+    /// result text is model-facing, so no result cell is shown; the
+    /// `ToolRejected` line pushed when the prompt was answered is the signal,
+    /// and one is added here only if it is missing.
+    fn finish_rejected_tool(
+        &mut self,
+        id: &str,
+        tool_name: &str,
+        tool_input: Option<&serde_json::Value>,
+    ) {
+        self.messages.retain(
+            |m| !matches!(m, ChatMessage::ToolProgress { tool_use_id, .. } if tool_use_id == id),
+        );
+        let use_idx = self
+            .messages
+            .iter()
+            .rposition(|m| matches!(m, ChatMessage::ToolUse { id: cell_id, .. } if cell_id == id));
+        if let Some(ChatMessage::ToolUse { status, .. }) =
+            use_idx.and_then(|i| self.messages.get_mut(i))
+        {
+            *status = ToolCallStatus::Error;
+        }
+        let since = use_idx.map_or(self.messages.len().saturating_sub(1), |i| i + 1);
+        let already_shown = self.messages[since..]
+            .iter()
+            .any(|m| matches!(m, ChatMessage::ToolRejected { .. }));
+        if already_shown {
+            return;
+        }
+        let input = tool_input.unwrap_or(&serde_json::Value::Null);
+        let tool_ref = self
+            .tool_registry
+            .as_ref()
+            .and_then(|reg| reg.get(tool_name));
+        let summary = tool_ref
+            .and_then(|tool| tool.format_rejected_summary(input))
+            .unwrap_or_else(|| format!("{tool_name} rejected"));
+        let display = tool_ref.and_then(|tool| tool.format_rejected(input));
+        self.messages.push(ChatMessage::ToolRejected {
+            tool_name: tool_name.to_string(),
+            summary,
+            display,
+        });
+    }
+
+    /// Submit a finished input line as a new turn. History and transcript
+    /// keep the collapsed paste token; the turn receives the expanded text.
+    fn submit_line(&mut self, text: String) -> AppAction {
+        let expanded = self.expand_paste_refs(&text);
+        self.input_history_list.push(text.clone());
+        self.messages.push(ChatMessage::User { text });
+        self.state = AppState::Processing;
+        self.spinner.start_with_random_verb();
+        AppAction::Submit(expanded)
+    }
+
+    /// Queue a line submitted while a turn is still running.
+    fn queue_line(&mut self, text: String) -> AppAction {
+        let expanded = self.expand_paste_refs(&text);
+        self.input_history_list.push(text);
+        self.command_queue.push(expanded);
+        // Abort only when every in-flight tool is interruptible; the
+        // runner then dequeues this message immediately instead of
+        // after the turn finishes on its own.
+        if !self.active_tools.is_empty() && self.active_tools.values().all(|t| t.interruptible) {
+            return AppAction::InterruptProcessing;
+        }
+        self.notifications
+            .info(format!("Queued ({} pending)", self.command_queue.len()));
         AppAction::None
     }
 
@@ -1235,6 +1321,10 @@ impl App {
                     .map_or_default(|info| info.name.clone());
                 let tool_input = removed.map(|info| info.input);
                 self.spinner.clear_override();
+                if crab_tools::executor::is_user_rejection(&output) {
+                    self.finish_rejected_tool(&id, &tool_name, tool_input.as_ref());
+                    return AppAction::None;
+                }
                 let tool_ref = self
                     .tool_registry
                     .as_ref()
@@ -1542,6 +1632,15 @@ impl App {
             // Both variants replace the input box contents outright; they
             // differ only in provenance (history-search pick vs. external
             // editor result) which does not matter at the state-mutation layer.
+            AppEvent::InputSubmit(text) => {
+                self.overlay_stack.pop();
+                self.input.push_history(text.clone());
+                if self.state == AppState::Processing {
+                    self.queue_line(text)
+                } else {
+                    self.submit_line(text)
+                }
+            }
             AppEvent::InsertInputText(text) | AppEvent::ExternalEditorClosed(text) => {
                 self.input.set_text(&text);
                 AppAction::None
@@ -1643,15 +1742,13 @@ impl App {
             // A future task will move key translation into the bus, at
             // which point each of these arms needs a real handler.
             //
-            // Input lifecycle (submitted/cancelled via InputBox key path)
-            AppEvent::InputSubmit(_)
-            | AppEvent::InputCancel
+            // Input lifecycle (cancelled via InputBox key path)
+            AppEvent::InputCancel
             // Permission response (handle_confirming_key emits AppAction::PermissionResponse directly)
             | AppEvent::PermissionAllow(_)
             | AppEvent::PermissionDeny(_)
             | AppEvent::PermissionAllowAlways(_)
             // Overlay open/close (handle_key pushes overlays directly onto overlay_stack)
-            | AppEvent::OpenCommandPalette
             | AppEvent::OpenHistorySearch
             | AppEvent::OpenModelPicker
             | AppEvent::OpenTranscript

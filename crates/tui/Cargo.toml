@@ -43,6 +43,7 @@ unicode-width.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 crab-team.workspace = true

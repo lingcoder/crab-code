@@ -577,8 +577,14 @@ impl App {
 
     /// Render the full app into a ratatui frame.
     ///
-    /// Delegates to `Renderable` components.
+    /// Delegates to `Renderable` components. While an overlay is open the
+    /// REPL hands over the full alt-screen and only the overlay is drawn.
     pub fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        if !self.overlay_stack.is_empty() {
+            self.overlay_stack.render(area, buf);
+            return;
+        }
+
         #[allow(clippy::cast_possible_truncation)]
         let layout = AppLayout::compute_with_sidebar(
             area,
@@ -743,11 +749,6 @@ impl App {
                 toast_area,
                 buf,
             );
-        }
-
-        // Overlay stack (renders on top of everything)
-        if !self.overlay_stack.is_empty() {
-            self.overlay_stack.render(area, buf);
         }
     }
 
@@ -1947,18 +1948,27 @@ mod tests {
     }
 
     #[test]
-    fn enter_accepts_autocomplete() {
+    fn enter_accepts_and_submits_slash_completion() {
         let mut app = setup_app_with_commands();
         app.input.set_text("/he");
-        // Tab triggers completion, first candidate should be /help
         app.handle_event(key(KeyCode::Tab));
         assert!(app.autocomplete.is_active());
 
-        // Enter accepts
         let action = app.handle_event(key(KeyCode::Enter));
-        assert_eq!(action, AppAction::None);
+        assert_eq!(action, AppAction::Submit("/help".into()));
         assert!(!app.autocomplete.is_active());
-        assert_eq!(app.input.text(), "/help");
+    }
+
+    #[test]
+    fn enter_on_fully_typed_slash_command_submits_once() {
+        let mut app = setup_app_with_commands();
+        for c in "/help".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        assert!(app.autocomplete.is_active());
+
+        let action = app.handle_event(key(KeyCode::Enter));
+        assert_eq!(action, AppAction::Submit("/help".into()));
     }
 
     #[test]
@@ -2653,19 +2663,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_passthrough_falls_through_to_input() {
-        let mut app = App::new("test");
-        app.overlay_stack.push(Box::new(
-            crate::components::shortcut_hint::HelpOverlay::new(),
-        ));
-        // The help overlay declines 'z' (Passthrough), so it must reach the
-        // input box instead of being swallowed by the overlay block.
-        app.handle_event(key(KeyCode::Char('z')));
-        assert_eq!(app.state, AppState::WaitingForInput);
-        assert_eq!(app.input.text(), "z");
-    }
-
-    #[test]
     fn overlay_consumed_key_does_not_reach_input() {
         let mut app = App::new("test");
         app.overlay_stack.push(Box::new(
@@ -3082,5 +3079,312 @@ mod tests {
         // permission_rules is None — persist_grant should silently return.
         app.persist_grant("Bash:git");
         // No panic, no error.
+    }
+
+    fn open_palette(app: &mut App) {
+        app.handle_event(ctrl_key('k'));
+        app.handle_event(ctrl_key('p'));
+    }
+
+    #[test]
+    fn command_palette_runs_slash_command_through_submit_path() {
+        let mut app = setup_app_with_commands();
+        open_palette(&mut app);
+        assert!(!app.overlay_stack.is_empty());
+        for c in "cost".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        let action = app.handle_event(key(KeyCode::Enter));
+        assert_eq!(action, AppAction::Submit("/cost".into()));
+        assert!(app.overlay_stack.is_empty());
+        assert_eq!(app.state, AppState::Processing);
+        assert!(matches!(
+            app.messages.last(),
+            Some(ChatMessage::User { text }) if text == "/cost"
+        ));
+        assert_eq!(
+            app.input_history_list.last().map(String::as_str),
+            Some("/cost")
+        );
+        app.handle_event(key(KeyCode::Up));
+        assert_eq!(app.input.text(), "/cost");
+    }
+
+    #[test]
+    fn command_palette_tab_moves_selection_and_esc_closes() {
+        let mut app = setup_app_with_commands();
+        open_palette(&mut app);
+        app.handle_event(key(KeyCode::Tab));
+        let action = app.handle_event(key(KeyCode::Enter));
+        assert_eq!(action, AppAction::Submit("/history".into()));
+
+        let mut app = setup_app_with_commands();
+        open_palette(&mut app);
+        app.handle_event(key(KeyCode::Esc));
+        assert!(app.overlay_stack.is_empty());
+        assert!(app.messages.is_empty());
+    }
+
+    #[test]
+    fn command_palette_blocked_while_confirming() {
+        let mut app = setup_app_with_commands();
+        app.state = AppState::Confirming;
+        open_palette(&mut app);
+        assert!(app.overlay_stack.is_empty());
+    }
+
+    fn app_with_long_transcript() -> App {
+        let mut app = App::new("test");
+        app.last_render_width = 80;
+        for i in 0..30 {
+            app.messages.push(ChatMessage::Assistant {
+                text: format!("line {i}"),
+                committed_lines: 0,
+                streaming: false,
+            });
+        }
+        app.state = AppState::WaitingForInput;
+        app
+    }
+
+    #[test]
+    fn ctrl_home_and_ctrl_end_scroll_transcript() {
+        let mut app = app_with_long_transcript();
+        let total = crate::history::messages_total_lines(&app.messages, 80);
+        assert!(total > 0);
+        app.handle_event(TuiEvent::Key(KeyEvent::new(
+            KeyCode::Home,
+            KeyModifiers::CONTROL,
+        )));
+        assert_eq!(app.content_scroll, total);
+        assert_eq!(app.scroll_anchor, Some(0));
+
+        app.unseen_message_count = 3;
+        app.handle_event(TuiEvent::Key(KeyEvent::new(
+            KeyCode::End,
+            KeyModifiers::CONTROL,
+        )));
+        assert_eq!(app.content_scroll, 0);
+        assert!(app.scroll_anchor.is_none());
+        assert_eq!(app.unseen_message_count, 0);
+    }
+
+    #[test]
+    fn plain_home_end_stay_with_input_box() {
+        let mut app = app_with_long_transcript();
+        app.input.set_text("hello");
+        app.handle_event(key(KeyCode::Home));
+        assert_eq!(app.input.cursor(), (0, 0));
+        assert_eq!(app.content_scroll, 0);
+        assert!(app.scroll_anchor.is_none());
+        app.handle_event(key(KeyCode::End));
+        assert_eq!(app.input.cursor(), (0, 5));
+        assert_eq!(app.content_scroll, 0);
+    }
+
+    #[test]
+    fn ctrl_y_redoes_after_ctrl_z() {
+        let mut app = App::new("test");
+        app.state = AppState::WaitingForInput;
+        for c in "ab".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        app.handle_event(ctrl_key('z'));
+        assert_eq!(app.input.text(), "a");
+        app.handle_event(ctrl_key('y'));
+        assert_eq!(app.input.text(), "ab");
+    }
+
+    fn rejection_output() -> crab_core::tool::ToolOutput {
+        crab_core::tool::ToolOutput::error(crab_tools::executor::REJECT_MESSAGE)
+    }
+
+    fn start_bash_ls(app: &mut App) {
+        app.apply_event(crate::app_event::AppEvent::ToolStart {
+            id: "tu_ls".into(),
+            name: "Bash".into(),
+            input: serde_json::json!({"command": "ls"}),
+        });
+    }
+
+    fn assert_no_model_facing_rejection(app: &App) {
+        assert!(
+            !app.messages
+                .iter()
+                .any(|m| matches!(m, ChatMessage::ToolResult { .. })),
+            "rejected call must not produce a result cell: {:?}",
+            app.messages
+        );
+        assert!(!messages_contain(&app.messages, "STOP what you are doing"));
+        assert!(!messages_contain(&app.messages, "Command failed"));
+    }
+
+    #[test]
+    fn model_tool_denied_at_prompt_shows_only_rejection_line() {
+        let mut app = App::new("test");
+        app.state = AppState::Processing;
+        start_bash_ls(&mut app);
+        app.handle_event(TuiEvent::Agent {
+            epoch: 0,
+            event: crab_core::event::Event::PermissionRequest {
+                tool_name: "Bash".into(),
+                input_summary: "ls".into(),
+                request_id: "req_ls".into(),
+                tool_input: serde_json::json!({"command": "ls"}),
+            },
+        });
+        app.handle_event(key(KeyCode::Char('n')));
+        app.apply_event(crate::app_event::AppEvent::ToolFinished {
+            id: "tu_ls".into(),
+            output: rejection_output(),
+        });
+
+        assert_no_model_facing_rejection(&app);
+        let rejected = app
+            .messages
+            .iter()
+            .filter(|m| matches!(m, ChatMessage::ToolRejected { .. }))
+            .count();
+        assert_eq!(rejected, 1);
+        assert!(!app.active_tools.contains_key("tu_ls"));
+        assert!(app.messages.iter().any(|m| matches!(
+            m,
+            ChatMessage::ToolUse { id, status: ToolCallStatus::Error, .. } if id == "tu_ls"
+        )));
+    }
+
+    #[test]
+    fn rejection_result_without_prompt_line_adds_one() {
+        let mut app = App::new("test");
+        app.state = AppState::Processing;
+        start_bash_ls(&mut app);
+        app.apply_event(crate::app_event::AppEvent::ToolFinished {
+            id: "tu_ls".into(),
+            output: rejection_output(),
+        });
+
+        assert_no_model_facing_rejection(&app);
+        assert!(matches!(
+            app.messages.last(),
+            Some(ChatMessage::ToolRejected { summary, .. }) if summary.contains("rejected")
+        ));
+    }
+
+    #[test]
+    fn bang_command_echoes_once() {
+        let mut app = App::new("test");
+        app.state = AppState::WaitingForInput;
+        for c in "!echo x".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        let action = app.handle_event(key(KeyCode::Enter));
+        assert_eq!(action, AppAction::Submit("!echo x".into()));
+        let users: Vec<&str> = app
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                ChatMessage::User { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, ["!echo x"]);
+    }
+
+    fn open_help(app: &mut App) {
+        app.overlay_stack.push(Box::new(
+            crate::components::shortcut_hint::HelpOverlay::new(),
+        ));
+    }
+
+    #[test]
+    fn palette_chord_over_help_replaces_help_and_never_types() {
+        let mut app = setup_app_with_commands();
+        open_help(&mut app);
+        assert_eq!(
+            app.overlay_stack.active_contexts(),
+            [crate::keybindings::KeyContext::Help]
+        );
+        open_palette(&mut app);
+        assert!(app.input.is_empty());
+        assert_eq!(
+            app.overlay_stack.active_contexts(),
+            [crate::keybindings::KeyContext::CommandPalette]
+        );
+        for c in "conf".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        assert!(
+            app.input.is_empty(),
+            "typed text leaked: {:?}",
+            app.input.text()
+        );
+        let action = app.handle_event(key(KeyCode::Enter));
+        assert_eq!(action, AppAction::Submit("/config".into()));
+        assert!(app.overlay_stack.is_empty());
+    }
+
+    #[test]
+    fn overlay_passthrough_keys_do_not_reach_input() {
+        let mut app = setup_app_with_commands();
+        open_help(&mut app);
+        for c in "conf!echo".chars() {
+            app.handle_event(key(KeyCode::Char(c)));
+        }
+        app.handle_event(ctrl_key('k'));
+        app.handle_event(key(KeyCode::Char('x')));
+        assert!(
+            app.input.is_empty(),
+            "typed text leaked: {:?}",
+            app.input.text()
+        );
+        assert_eq!(
+            app.overlay_stack.active_contexts(),
+            [crate::keybindings::KeyContext::Help]
+        );
+        assert!(app.messages.is_empty());
+    }
+
+    #[test]
+    fn agent_events_for_denied_bash_render_no_failure_text() {
+        let mut app = App::new("test");
+        app.tool_registry = Some(std::sync::Arc::new(
+            crab_tools::builtin::create_default_registry(),
+        ));
+        app.state = AppState::Processing;
+        let agent = |event| TuiEvent::Agent { epoch: 0, event };
+        app.handle_event(agent(crab_core::event::Event::ToolUseStart {
+            id: "tu_ls".into(),
+            name: "Bash".into(),
+            input: serde_json::json!({"command": "ls"}),
+        }));
+        app.handle_event(agent(crab_core::event::Event::PermissionRequest {
+            tool_name: "Bash".into(),
+            input_summary: "ls".into(),
+            request_id: "req_ls".into(),
+            tool_input: serde_json::json!({"command": "ls"}),
+        }));
+        app.handle_event(key(KeyCode::Char('n')));
+        app.handle_event(agent(crab_core::event::Event::ToolResult {
+            id: "tu_ls".into(),
+            output: rejection_output(),
+        }));
+
+        assert_no_model_facing_rejection(&app);
+        let width = 100;
+        let rendered: String = app
+            .messages
+            .iter()
+            .flat_map(|m| crate::history::cell_from_chat_message(m).display_lines(width))
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("rejected"), "{rendered}");
+        assert!(!rendered.contains("Command failed"), "{rendered}");
+        assert!(!rendered.contains("STOP"), "{rendered}");
     }
 }

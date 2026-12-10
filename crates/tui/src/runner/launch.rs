@@ -13,11 +13,11 @@ use std::sync::Arc;
 
 use crossterm::event::DisableBracketedPaste;
 use crossterm::execute;
-use crossterm::terminal::{LeaveAlternateScreen, disable_raw_mode};
+use crossterm::terminal::disable_raw_mode;
 
 use crab_agents::SessionAssembly;
 
-use super::{init, repl};
+use super::{alt_scope, init, repl};
 
 /// Information returned when the TUI exits.
 pub struct ExitInfo {
@@ -67,13 +67,14 @@ pub async fn run(config: TuiConfig) -> anyhow::Result<ExitInfo> {
         had_conversation: !prepared.app.messages.is_empty(),
     };
 
-    // Restore terminal
+    // Restore terminal. Leave the alt-screen if an overlay was still open,
+    // then wipe the inline viewport so the input box and bottom bar don't
+    // linger above the shell prompt; finalized history is already in native
+    // scrollback and stays.
+    let _ = alt_scope::leave(&mut prepared.terminal);
+    let _ = prepared.terminal.clear();
     disable_raw_mode()?;
-    execute!(
-        prepared.terminal.backend_mut(),
-        DisableBracketedPaste,
-        LeaveAlternateScreen,
-    )?;
+    execute!(prepared.terminal.backend_mut(), DisableBracketedPaste)?;
     prepared.terminal.show_cursor()?;
 
     if exit_info.had_conversation {

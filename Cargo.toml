@@ -67,6 +67,7 @@ pulldown-cmark = "0.13"
 # ─── System ───
 directories = "6"
 libc = "0.2"
+rustix = { version = "1", default-features = false, features = ["std", "event"] }
 
 # ─── Auth ───
 keyring = "4"

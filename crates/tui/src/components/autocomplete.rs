@@ -74,6 +74,12 @@ impl AutoComplete {
         self.commands = commands;
     }
 
+    /// Registered slash commands.
+    #[must_use]
+    pub fn commands(&self) -> &[CommandInfo] {
+        &self.commands
+    }
+
     /// Register teammate names for `@member` completion.
     pub fn set_members(&mut self, members: Vec<String>) {
         self.members = members;

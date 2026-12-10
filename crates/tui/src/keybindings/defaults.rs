@@ -154,14 +154,6 @@ fn register_chat(r: &mut Resolver) {
         KeyContext::Chat,
         chord_seq(
             KeyChord::ctrl(KeyCode::Char('k')),
-            KeyChord::ctrl(KeyCode::Char('t')),
-        ),
-        Action::OpenTaskList,
-    );
-    r.bind(
-        KeyContext::Chat,
-        chord_seq(
-            KeyChord::ctrl(KeyCode::Char('k')),
             KeyChord::ctrl(KeyCode::Char('h')),
         ),
         Action::OpenHelp,
@@ -173,14 +165,6 @@ fn register_chat(r: &mut Resolver) {
             KeyChord::ctrl(KeyCode::Char('p')),
         ),
         Action::OpenCommandPalette,
-    );
-    r.bind(
-        KeyContext::Chat,
-        chord_seq(
-            KeyChord::ctrl(KeyCode::Char('k')),
-            KeyChord::ctrl(KeyCode::Char('a')),
-        ),
-        Action::OpenAgentDetail,
     );
     r.bind(
         KeyContext::Chat,
@@ -579,5 +563,27 @@ mod tests {
             t0,
         );
         assert_eq!(second, ResolveOutcome::Action(Action::OpenGlobalSearch));
+    }
+
+    #[test]
+    fn defaults_ctrl_k_ctrl_t_and_ctrl_a_are_unbound() {
+        let mut r = defaults();
+        let t0 = Instant::now();
+        for c in ['t', 'a'] {
+            r.feed(
+                key_event(KeyCode::Char('k'), KeyModifiers::CONTROL),
+                &[KeyContext::Chat],
+                t0,
+            );
+            let second = r.feed(
+                key_event(KeyCode::Char(c), KeyModifiers::CONTROL),
+                &[KeyContext::Chat],
+                t0,
+            );
+            assert!(
+                !matches!(second, ResolveOutcome::Action(_)),
+                "Ctrl+K Ctrl+{c} resolved to {second:?}"
+            );
+        }
     }
 }

@@ -3,6 +3,7 @@
 use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::widgets::{Clear, Widget};
 
 use crate::app_event::AppEvent;
 use crate::keybindings::KeyContext;
@@ -90,10 +91,12 @@ impl OverlayStack {
         self.stack.iter().flat_map(|o| o.contexts()).collect()
     }
 
-    /// Render all overlays (bottom to top).
+    /// Clear `area` and render only the topmost overlay, so overlays that
+    /// don't clear their own rect never show the ones beneath.
     pub fn render(&self, area: Rect, buf: &mut Buffer) {
-        for overlay in &self.stack {
-            overlay.render(area, buf);
+        if let Some(top) = self.stack.last() {
+            Widget::render(Clear, area, buf);
+            top.render(area, buf);
         }
     }
 }
@@ -185,5 +188,70 @@ mod tests {
         stack.push(Box::new(TestOverlay { consume: true }));
         let contexts = stack.active_contexts();
         assert!(contexts.contains(&KeyContext::CommandPalette));
+    }
+
+    struct FillOverlay {
+        glyph: &'static str,
+        rect: Rect,
+    }
+
+    impl Renderable for FillOverlay {
+        fn render(&self, _area: Rect, buf: &mut Buffer) {
+            for y in self.rect.top()..self.rect.bottom() {
+                for x in self.rect.left()..self.rect.right() {
+                    buf[(x, y)].set_symbol(self.glyph);
+                }
+            }
+        }
+        fn desired_height(&self, _width: u16) -> u16 {
+            0
+        }
+    }
+
+    impl Overlay for FillOverlay {
+        fn handle_key(&mut self, _key: KeyEvent) -> OverlayAction {
+            OverlayAction::Passthrough
+        }
+        fn contexts(&self) -> Vec<KeyContext> {
+            Vec::new()
+        }
+        fn name(&self) -> &'static str {
+            "fill"
+        }
+    }
+
+    fn buffer_text(buf: &Buffer) -> String {
+        buf.content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    fn render_draws_only_topmost_over_cleared_area() {
+        let area = Rect::new(0, 0, 20, 10);
+        let mut buf = Buffer::empty(area);
+        buf.set_string(0, 0, "underlying", ratatui::style::Style::default());
+
+        let mut stack = OverlayStack::new();
+        stack.push(Box::new(FillOverlay {
+            glyph: "L",
+            rect: area,
+        }));
+        stack.push(Box::new(FillOverlay {
+            glyph: "T",
+            rect: Rect::new(5, 3, 10, 4),
+        }));
+        stack.render(area, &mut buf);
+
+        let text = buffer_text(&buf);
+        assert!(!text.contains('L'), "lower overlay bled through");
+        assert!(!text.contains("underlying"));
+        assert_eq!(text.matches('T').count(), 40);
+
+        stack.pop();
+        let mut buf = Buffer::empty(area);
+        stack.render(area, &mut buf);
+        assert_eq!(buffer_text(&buf).matches('L').count(), 200);
     }
 }

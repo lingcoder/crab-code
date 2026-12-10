@@ -8,7 +8,7 @@
 //! - **`Detail`**: hunk-by-hunk diff rendering with `n`/`p` to jump hunks,
 //!   `Esc` to return to the file list.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -458,7 +458,7 @@ impl DiffViewerOverlay {
     fn handle_file_list_key(&mut self, key: KeyEvent) -> OverlayAction {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.selected_file = self.selected_file.saturating_sub(1);
                 if self.selected_file < self.scroll_offset {
                     self.scroll_offset = self.selected_file;
@@ -497,7 +497,7 @@ impl DiffViewerOverlay {
                 OverlayAction::Consumed
             }
             KeyCode::Char('q') => OverlayAction::Dismiss,
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up | KeyCode::Char('k') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.scroll_offset = self.scroll_offset.saturating_sub(1);
                 OverlayAction::Consumed
             }
